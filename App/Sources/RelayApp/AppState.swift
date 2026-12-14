@@ -323,6 +323,11 @@ final class AppState: ObservableObject {
     /// Starts pairing: registers this Mac with the Relay server if needed and
     /// returns the Telegram link that pairs it once the user presses Start.
     func beginPairing() async throws -> RelayClient.Pairing {
+        // Whatever this Mac was paired with before, the chat this pairing ends with counts
+        // as new: forget the saved state, so refreshStatus holds queued alerts until the
+        // user confirms the chat. Otherwise a saved "paired" left over from a launch where
+        // the Keychain read failed would send them straight to whoever opened the link.
+        defaults.set(false, forKey: Keys.isPaired)
         var client = try client()
         if client.token != nil {
             do {

@@ -12,6 +12,10 @@ struct MenuPanel: View {
                 header
                 relayCard
                 telegramCard
+                if !state.outbox.isEmpty {
+                    StatusLine(kind: .info, text: "\(state.outbox.count) alert\(state.outbox.count == 1 ? "" : "s") waiting to send")
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
                 if let testResult { testResult.frame(maxWidth: .infinity, alignment: .leading) }
                 actions
             }
@@ -43,26 +47,54 @@ struct MenuPanel: View {
     }
 
     private var relayCard: some View {
-        GlassCard(tint: state.isEnabled ? Theme.accent.opacity(0.35) : nil) {
-            HStack(spacing: 12) {
-                Image(systemName: state.isEnabled ? "dot.radiowaves.left.and.right" : "pause.circle")
-                    .font(.title2)
-                    .symbolEffect(.variableColor.iterative, isActive: state.isEnabled)
-                    .frame(width: 30)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(state.isEnabled ? "Watching Outlook and Teams" : "Not watching")
-                        .font(.subheadline.weight(.semibold))
-                    Text(state.isEnabled
-                         ? "New notifications are batched and sent to your phone."
-                         : "Turn Relay on when you step away from your Mac.")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
+        TimelineView(.periodic(from: .now, by: 60)) { context in
+            let inHours = state.isWithinActiveHours(context.date)
+            let active = state.isEnabled && inHours
+            GlassCard(tint: active ? Theme.accent.opacity(0.35) : nil) {
+                HStack(spacing: 12) {
+                    Image(systemName: active ? "dot.radiowaves.left.and.right" : (state.isEnabled ? "moon.zzz" : "pause.circle"))
+                        .font(.title2)
+                        .symbolEffect(.variableColor.iterative, isActive: active)
+                        .frame(width: 30)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(title(active: active, inHours: inHours))
+                            .font(.subheadline.weight(.semibold))
+                        Text(subtitle(active: active, inHours: inHours))
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
                 }
             }
         }
         .contentShape(.rect)
         .onTapGesture { state.isEnabled.toggle() }
+    }
+
+    private var watchedNames: String {
+        let names = state.watchedApps.filter(\.isEnabled).map { $0.name.replacingOccurrences(of: "Microsoft ", with: "") }
+        switch names.count {
+        case 0: return "no apps"
+        case 1: return names[0]
+        case 2: return "\(names[0]) and \(names[1])"
+        default: return "\(names.count) apps"
+        }
+    }
+
+    private func title(active: Bool, inHours: Bool) -> String {
+        if active { return "Watching \(watchedNames)" }
+        if state.isEnabled && !inHours { return "Outside active hours" }
+        return "Not watching"
+    }
+
+    private func subtitle(active: Bool, inHours: Bool) -> String {
+        if active {
+            return "New notifications are batched for \(GeneralSettings.format(seconds: state.batchDelay)) and sent to your phone."
+        }
+        if state.isEnabled && !inHours {
+            return "Relay resumes at \(GeneralSettings.clock(state.activeStart))."
+        }
+        return "Turn Relay on when you step away from your Mac."
     }
 
     @ViewBuilder

@@ -27,6 +27,7 @@ final class AppState: ObservableObject {
         static let batchDelay = "batchDelaySeconds"
         static let watchedApps = "watchedApps"
         static let activeHoursEnabled = "activeHoursEnabled"
+        static let includePreviews = "includeMessagePreviews"
         static let activeStart = "activeHoursStartMinutes"
         static let activeEnd = "activeHoursEndMinutes"
         /// Plain-text outbox from earlier builds; migrated into `OutboxStore` and removed.
@@ -63,6 +64,13 @@ final class AppState: ObservableObject {
 
     @Published var watchedApps: [WatchedApp] {
         didSet { defaults.set(try? JSONEncoder().encode(watchedApps), forKey: Keys.watchedApps) }
+    }
+
+    /// Whether alerts include the message text. Off by default: Telegram bot chats are
+    /// not end-to-end encrypted, so previews would be readable on Telegram's servers.
+    /// When off, alerts name only the app and the sender.
+    @Published var includePreviews: Bool {
+        didSet { defaults.set(includePreviews, forKey: Keys.includePreviews) }
     }
 
     /// When on, Relay only works between `activeStart` and `activeEnd` (minutes after midnight).
@@ -106,6 +114,7 @@ final class AppState: ObservableObject {
             watchedApps = WatchedApp.defaults
         }
         activeHoursEnabled = defaults.bool(forKey: Keys.activeHoursEnabled)
+        includePreviews = defaults.bool(forKey: Keys.includePreviews)
         activeStart = defaults.object(forKey: Keys.activeStart) as? Int ?? 9 * 60
         activeEnd = defaults.object(forKey: Keys.activeEnd) as? Int ?? 18 * 60
         outbox = outboxStore.load()
@@ -284,7 +293,14 @@ final class AppState: ObservableObject {
         }
     }
 
-    /// Entry point for captured alerts: sends now, or queues if that isn't possible.
+    /// Entry point for notification capture: formats a batch of alerts as one message,
+    /// leaving out message text unless previews are on, then relays it.
+    func relay(_ alerts: [CapturedAlert]) async {
+        guard !alerts.isEmpty else { return }
+        await relay(CapturedAlert.message(for: alerts, includePreviews: includePreviews))
+    }
+
+    /// Sends a formatted message now, or queues it if that isn't possible.
     func relay(_ text: String) async {
         guard isConfigured, outbox.isEmpty else {
             enqueue(text)

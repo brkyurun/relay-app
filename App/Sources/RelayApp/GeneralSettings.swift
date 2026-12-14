@@ -41,6 +41,20 @@ struct GeneralSettings: View {
             }
 
             GlassCard {
+                Toggle(isOn: $state.includePreviews) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Include message previews").font(.headline)
+                        Text("Off: alerts only say which app and who, like \"New Teams message from Alex\". On: the message text is sent too. Telegram bot chats aren't end-to-end encrypted, so check your employer's rules before turning this on.")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .toggleStyle(.switch)
+            }
+
+            GlassCard {
                 VStack(alignment: .leading, spacing: 8) {
                     HStack {
                         Text("Batch interval").font(.headline)

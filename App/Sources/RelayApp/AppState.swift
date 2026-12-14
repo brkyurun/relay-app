@@ -217,8 +217,10 @@ final class AppState: ObservableObject {
     private func handle(_ banner: Banner) {
         let app = BannerParser.app(for: banner, in: watchedApps)
         if app == nil {
-            // The banner's app label only (an app name, never message text), to check matching.
-            Self.log.notice("Banner not relayed, app label: \(BannerParser.appLabel(of: banner), privacy: .public)")
+            // The label is usually an app name, but for a banner without a description it's
+            // the banner's first line, which can be another app's message text. Keep it
+            // private: macOS redacts it unless a profile on this Mac unlocks private data.
+            Self.log.notice("Banner not relayed (has description: \(!banner.summary.isEmpty, privacy: .public)), app label: \(BannerParser.appLabel(of: banner), privacy: .private)")
         }
         let alert = app.map { BannerParser.alert(from: banner, app: $0) }
         let relayed = app.map { shouldRelay(bundleID: $0.bundleID) } ?? false

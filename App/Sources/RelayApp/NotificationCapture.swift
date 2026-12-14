@@ -227,9 +227,19 @@ enum BannerParser {
                 .components(separatedBy: ", ")
                 .filter { !appNames.contains($0.lowercased()) && !$0.isEmpty }
         }
-        let sender = parts.first
-        let preview = parts.dropFirst().joined(separator: " — ")
+        // The first line is usually the sender. When it doesn't look like a name (a meeting
+        // reminder, a subject line, a group chat's last message), treat it as content, so it
+        // stays on the Mac when previews are off.
+        let sender = parts.first.flatMap { looksLikeName($0) ? $0 : nil }
+        let preview = (sender == nil ? parts : Array(parts.dropFirst())).joined(separator: " — ")
         return CapturedAlert(appName: app.name, sender: sender, preview: preview.isEmpty ? nil : preview)
+    }
+
+    /// A person's or chat's name: short, a few words, no sentence punctuation.
+    static func looksLikeName(_ text: String) -> Bool {
+        let words = text.split(whereSeparator: \.isWhitespace)
+        return text.count <= 40 && (1...5).contains(words.count)
+            && text.rangeOfCharacter(from: CharacterSet(charactersIn: ":?!\n")) == nil
     }
 
     private static func isTimestamp(_ text: String) -> Bool {

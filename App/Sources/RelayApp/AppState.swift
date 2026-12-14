@@ -29,7 +29,8 @@ final class AppState: ObservableObject {
         static let activeHoursEnabled = "activeHoursEnabled"
         static let activeStart = "activeHoursStartMinutes"
         static let activeEnd = "activeHoursEndMinutes"
-        static let outbox = "outbox"
+        /// Plain-text outbox from earlier builds; migrated into `OutboxStore` and removed.
+        static let legacyOutbox = "outbox"
     }
 
     static let batchDelayRange = 10...300
@@ -37,6 +38,7 @@ final class AppState: ObservableObject {
     private let defaults = UserDefaults.standard
     /// This Mac's device token for the Relay server.
     private let keychain = KeychainStore(service: "com.brkyurun.relay", account: "relay-device-token")
+    private let outboxStore = OutboxStore()
 
     // MARK: Published settings
 
@@ -83,10 +85,11 @@ final class AppState: ObservableObject {
         didSet { defaults.set(chatName, forKey: Keys.chatName) }
     }
 
-    /// Alerts that couldn't be sent yet (no bot, or Telegram unreachable).
-    /// They are kept across restarts and sent once a bot is connected again.
-    @Published private(set) var outbox: [String] {
-        didSet { defaults.set(outbox, forKey: Keys.outbox) }
+    /// Alerts that couldn't be sent yet (not connected, or Telegram unreachable).
+    /// Kept encrypted across restarts, capped and expired by `OutboxStore`, and sent
+    /// once Telegram is connected again.
+    @Published private(set) var outbox: [QueuedAlert] {
+        didSet { outboxStore.save(outbox) }
     }
 
     init() {
@@ -105,9 +108,19 @@ final class AppState: ObservableObject {
         activeHoursEnabled = defaults.bool(forKey: Keys.activeHoursEnabled)
         activeStart = defaults.object(forKey: Keys.activeStart) as? Int ?? 9 * 60
         activeEnd = defaults.object(forKey: Keys.activeEnd) as? Int ?? 18 * 60
-        outbox = defaults.stringArray(forKey: Keys.outbox) ?? []
+        outbox = outboxStore.load()
         theme.apply()
         Self.removeLegacyBotToken()
+        migrateLegacyOutbox()
+    }
+
+    /// Earlier builds kept the outbox in plain text in UserDefaults: move it into the
+    /// encrypted store, then delete the plain-text copy.
+    private func migrateLegacyOutbox() {
+        guard let legacy = defaults.stringArray(forKey: Keys.legacyOutbox) else { return }
+        outbox = OutboxStore.pruned(outbox + legacy.map { QueuedAlert(text: $0, queuedAt: .now) })
+        outboxStore.save(outbox) // didSet doesn't run inside init.
+        defaults.removeObject(forKey: Keys.legacyOutbox)
     }
 
     /// Whether alerts can be sent: this Mac is paired with a Telegram chat.
@@ -232,8 +245,9 @@ final class AppState: ObservableObject {
     }
 
     /// Says goodbye in the chat, unregisters this Mac and turns relaying off.
-    /// Queued alerts are kept and sent once Telegram is connected again.
-    func disconnect() async throws {
+    /// Queued alerts are kept and sent once Telegram is connected again, unless
+    /// `discardQueued` is set.
+    func disconnect(discardQueued: Bool = false) async throws {
         if let client = try? client(), client.token != nil {
             do {
                 try await client.deleteDevice()
@@ -245,6 +259,13 @@ final class AppState: ObservableObject {
         isPaired = false
         chatName = nil
         isEnabled = false
+        if discardQueued { discardOutbox() }
+    }
+
+    /// Deletes every queued alert along with the key that encrypted them.
+    func discardOutbox() {
+        outbox = []
+        outboxStore.clear()
     }
 
     // MARK: Sending
@@ -266,22 +287,27 @@ final class AppState: ObservableObject {
     /// Entry point for captured alerts: sends now, or queues if that isn't possible.
     func relay(_ text: String) async {
         guard isConfigured, outbox.isEmpty else {
-            outbox.append(text)
+            enqueue(text)
             if isConfigured { await flushOutbox() }
             return
         }
         do {
             try await send(text)
         } catch {
-            outbox.append(text)
+            enqueue(text)
         }
+    }
+
+    private func enqueue(_ text: String) {
+        outbox = OutboxStore.pruned(outbox + [QueuedAlert(text: text, queuedAt: .now)])
     }
 
     /// Sends queued alerts in order, stopping at the first failure.
     func flushOutbox() async {
+        outbox = OutboxStore.pruned(outbox)
         while isConfigured, let next = outbox.first {
             do {
-                try await send(next)
+                try await send(next.text)
                 outbox.removeFirst()
                 // The server allows one message per second per Mac.
                 if !outbox.isEmpty { try? await Task.sleep(for: .seconds(1.1)) }

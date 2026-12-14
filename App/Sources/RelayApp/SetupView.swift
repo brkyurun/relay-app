@@ -38,8 +38,13 @@ struct TelegramSettings: View {
         .onDisappear { stopPairing() }
         .confirmationDialog("Disconnect Telegram?", isPresented: $confirmDisconnect) {
             Button("Disconnect", role: .destructive) { Task { await disconnect() } }
+            if !state.outbox.isEmpty {
+                Button("Disconnect and Delete Queued Alerts", role: .destructive) {
+                    Task { await disconnect(discardQueued: true) }
+                }
+            }
         } message: {
-            Text("Relay will say goodbye in your chat, stop sending alerts to it and turn relaying off. Queued alerts are kept until you connect again.")
+            Text("Relay will say goodbye in your chat, stop sending alerts to it and turn relaying off. Queued alerts are kept, encrypted, for up to 24 hours until you connect again.")
         }
     }
 
@@ -150,11 +155,11 @@ struct TelegramSettings: View {
         pairing = nil
     }
 
-    private func disconnect() async {
+    private func disconnect(discardQueued: Bool = false) async {
         isWorking = true
         defer { isWorking = false }
         do {
-            try await state.disconnect()
+            try await state.disconnect(discardQueued: discardQueued)
             status = StatusLine(kind: .success, text: "Disconnected. Relaying is off.")
         } catch {
             status = StatusLine(kind: .failure, text: error.localizedDescription)

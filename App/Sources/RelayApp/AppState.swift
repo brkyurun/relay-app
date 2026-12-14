@@ -359,7 +359,11 @@ final class AppState: ObservableObject {
         do {
             let status = try await client.status()
             await rotateTokenIfDue(client)
-            let wasPaired = isPaired
+            // Compare with the last state the server confirmed (saved by isPaired's didSet), not
+            // the in-memory flag: that one is false after a launch where the Keychain read
+            // failed (e.g. while macOS asked for access), which made a still-paired Mac look
+            // newly paired and held its queued alerts for confirmation.
+            let wasPaired = defaults.bool(forKey: Keys.isPaired)
             isPaired = status.paired
             chatName = status.chatName
             if isPaired && !wasPaired && !outbox.isEmpty { outboxNeedsConfirmation = true }
@@ -422,6 +426,9 @@ final class AppState: ObservableObject {
 
     /// Sends a formatted message now, or queues it if that isn't possible.
     func relay(_ text: String) async {
+        // The launch-time pairing check can fail (Keychain prompt, no network): ask the
+        // server again before queueing.
+        if !isConfigured { _ = try? await refreshStatus() }
         guard isConfigured, outbox.isEmpty else {
             enqueue(text)
             if isConfigured { await flushOutbox() }

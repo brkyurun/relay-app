@@ -9,7 +9,7 @@ struct RelayApp: App {
             MenuContent()
                 .environmentObject(state)
         } label: {
-            Image(systemName: state.isEnabled ? "bell.badge.fill" : "bell.slash")
+            Image(nsImage: MenuBarIcon.image(enabled: state.isEnabled))
         }
         .menuBarExtraStyle(.menu)
     }

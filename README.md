@@ -24,14 +24,14 @@ The script signs the app ad hoc. macOS ties Keychain access to the signature, so
 
 1. In Telegram, message [@BotFather](https://t.me/BotFather), send `/newbot`, and copy the token.
 2. Send any message to your new bot (it can only message you after you message it first).
-3. Click the bell in the menu bar, choose **Settings…**, paste the token, press **Find…** and pick your chat.
+3. Click the `>>` icon in the menu bar, choose **Settings…**, paste the token, press **Find…** and pick your chat.
 4. Press **Save & Send Test**. You should get a message on your phone.
 
 The bot token is stored in your login Keychain (service `com.brkyurun.relay`). The chat ID is kept in user defaults.
 
 ## Menu
 
-- **Relay Enabled**: when off, Relay does not read or queue any notifications. The icon shows a slashed bell while paused.
+- **Relay Enabled**: when off, Relay does not read or queue any notifications. The `>>` icon is dimmed and crossed out while paused.
 - **Send Test Message**: sends a test message to the configured chat.
 - **Settings…** and **Quit Relay**.
 
@@ -49,5 +49,7 @@ App/
     MenuContent.swift              menu items
     SettingsView.swift             settings form
     SettingsWindowController.swift opens settings for a menu-bar-only app
+    MenuBarIcon.swift              ">>" menu bar icon, drawn in code
 scripts/build-app.sh               builds and signs Relay.app
+scripts/make-icon.py               redraws App/Support/AppIcon.png and .icns (needs Pillow)
 ```

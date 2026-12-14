@@ -17,6 +17,7 @@ rm -rf "$OUT"
 mkdir -p "$OUT/Contents/MacOS" "$OUT/Contents/Resources"
 cp "$BIN" "$OUT/Contents/MacOS/RelayApp"
 cp "$APP_DIR/Support/Info.plist" "$OUT/Contents/Info.plist"
+cp "$APP_DIR/Support/AppIcon.icns" "$OUT/Contents/Resources/AppIcon.icns"
 
 codesign --force --sign "${SIGN_IDENTITY:--}" "$OUT"
 

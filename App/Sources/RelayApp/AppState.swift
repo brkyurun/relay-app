@@ -217,8 +217,10 @@ final class AppState: ObservableObject {
     private func handle(_ banner: Banner) {
         let app = BannerParser.app(for: banner, in: watchedApps)
         if app == nil {
-            // The banner's app label only (an app name, never message text), to check matching.
-            Self.log.notice("Banner not relayed, app label: \(BannerParser.appLabel(of: banner), privacy: .public)")
+            // The label is usually an app name, but for a banner without a description it's
+            // the banner's first line, which can be another app's message text. Keep it
+            // private: macOS redacts it unless a profile on this Mac unlocks private data.
+            Self.log.notice("Banner not relayed (has description: \(!banner.summary.isEmpty, privacy: .public)), app label: \(BannerParser.appLabel(of: banner), privacy: .private)")
         }
         let alert = app.map { BannerParser.alert(from: banner, app: $0) }
         let relayed = app.map { shouldRelay(bundleID: $0.bundleID) } ?? false
@@ -321,12 +323,17 @@ final class AppState: ObservableObject {
     /// Starts pairing: registers this Mac with the Relay server if needed and
     /// returns the Telegram link that pairs it once the user presses Start.
     func beginPairing() async throws -> RelayClient.Pairing {
+        // Whatever this Mac was paired with before, the chat this pairing ends with counts
+        // as new: forget the saved state, so refreshStatus holds queued alerts until the
+        // user confirms the chat. Otherwise a saved "paired" left over from a launch where
+        // the Keychain read failed would send them straight to whoever opened the link.
+        defaults.set(false, forKey: Keys.isPaired)
         var client = try client()
         if client.token != nil {
             do {
                 return try await client.newPairing()
             } catch let error as RelayError where error.status == 401 {
-                try keychain.delete() // The server forgot this device: register again.
+                forgetToken(ifStill: client.token) // The server forgot this device: register again.
                 client.token = nil
             }
         }
@@ -335,6 +342,14 @@ final class AppState: ObservableObject {
         try keychain.save(token)
         defaults.set(Date.now, forKey: Keys.tokenRotatedAt)
         return pairing
+    }
+
+    /// Deletes the stored device token after the server refused `token`, unless the Keychain
+    /// already holds a different one. A rotation can save a new token while an older request
+    /// is still in flight; that request's 401 must not delete the new token.
+    private func forgetToken(ifStill token: String?) {
+        guard let token, (try? keychain.read()) == token else { return }
+        try? keychain.delete()
     }
 
     /// Polls the server until the chat is paired or the code expires.
@@ -389,7 +404,7 @@ final class AppState: ObservableObject {
             if isPaired && !outboxNeedsConfirmation && !outbox.isEmpty { await flushOutbox() }
             return isPaired
         } catch let error as RelayError where error.status == 401 {
-            try? keychain.delete()
+            forgetToken(ifStill: client.token)
             isPaired = false
             chatName = nil
             return false
@@ -426,16 +441,18 @@ final class AppState: ObservableObject {
     /// Sends a message to the paired chat through the Relay server.
     func send(_ text: String) async throws {
         guard isPaired else { throw RelayError.notConnected }
+        var usedToken: String?
         do {
             // Run the request in its own task so it always finishes. Callers run inside tasks
             // that get cancelled (a closed menu panel's .task, the batcher's timer when a new
             // alert arrives); a cancelled request could still reach Telegram while Relay
             // counted it as failed and sent it again later.
             let client = try client()
+            usedToken = client.token
             try await Task { try await client.send(text) }.value
         } catch let error as RelayError where error.status == 410 || error.status == 409 || error.status == 401 {
             // Unpaired on the server side (e.g. /stop in Telegram, or the bot was blocked).
-            if error.status == 401 { try? keychain.delete() }
+            if error.status == 401 { forgetToken(ifStill: usedToken) }
             isPaired = false
             chatName = nil
             throw error
@@ -452,6 +469,21 @@ final class AppState: ObservableObject {
     /// Sends a formatted message now, or queues it if that isn't possible.
     private static let log = Logger(subsystem: "com.brkyurun.relay", category: "send")
 
+    /// An error for the log without its details: a URLError's description includes the
+    /// server address, and other errors could carry text from the request.
+    static func logSummary(_ error: Error) -> String {
+        switch error {
+        case let error as RelayError:
+            if case .server(let status, let code, _) = error { return "server \(status) \(code)" }
+            return "relay \(error)"
+        case let error as URLError:
+            return "network \(error.code.rawValue)"
+        default:
+            let ns = error as NSError
+            return "\(ns.domain) \(ns.code)"
+        }
+    }
+
     func relay(_ text: String) async {
         // The launch-time pairing check can fail (Keychain prompt, no network): ask the
         // server again before queueing.
@@ -465,7 +497,7 @@ final class AppState: ObservableObject {
         do {
             try await send(text)
         } catch {
-            Self.log.error("Send failed, queued: \(String(describing: error), privacy: .public)")
+            Self.log.error("Send failed, queued: \(Self.logSummary(error), privacy: .public)")
             enqueue(text)
         }
     }
@@ -497,7 +529,7 @@ final class AppState: ObservableObject {
                 // The server allows one message per second per Mac.
                 if !outbox.isEmpty { try? await Task.sleep(for: .seconds(1.1)) }
             } catch {
-                Self.log.error("Outbox send failed: \(String(describing: error), privacy: .public)")
+                Self.log.error("Outbox send failed: \(Self.logSummary(error), privacy: .public)")
                 return
             }
         }

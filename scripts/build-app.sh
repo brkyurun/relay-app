@@ -4,6 +4,9 @@
 # identity (see scripts/make-dev-cert.sh), else ad hoc.
 # Every build uses the hardened runtime, which blocks code injection (DYLD_* variables,
 # unsigned libraries) into an app that holds Accessibility access.
+# The Relay server address is never committed (this repo is public). The build reads it
+# from $RELAY_SERVER_URL, else from App/Support/server-url.local (gitignored, one line:
+# https://relay.<subdomain>.workers.dev), and writes it into the built app's Info.plist.
 # To distribute, set SIGN_IDENTITY to a "Developer ID Application: ..." identity and
 # NOTARY_PROFILE to a profile saved with `xcrun notarytool store-credentials`.
 set -euo pipefail
@@ -22,6 +25,19 @@ mkdir -p "$OUT/Contents/MacOS" "$OUT/Contents/Resources"
 cp "$BIN" "$OUT/Contents/MacOS/RelayApp"
 cp "$APP_DIR/Support/Info.plist" "$OUT/Contents/Info.plist"
 cp "$APP_DIR/Support/AppIcon.icns" "$OUT/Contents/Resources/AppIcon.icns"
+
+SERVER_URL="${RELAY_SERVER_URL:-}"
+URL_FILE="$APP_DIR/Support/server-url.local"
+if [[ -z "$SERVER_URL" && -f "$URL_FILE" ]]; then
+  SERVER_URL="$(tr -d '[:space:]' < "$URL_FILE")"
+fi
+if [[ -n "$SERVER_URL" ]]; then
+  [[ "$SERVER_URL" == https://* ]] || { echo "The Relay server URL must start with https://" >&2; exit 1; }
+  /usr/libexec/PlistBuddy -c "Set :RelayServerURL $SERVER_URL" "$OUT/Contents/Info.plist"
+  echo "Relay server: set from $([[ -n "${RELAY_SERVER_URL:-}" ]] && echo RELAY_SERVER_URL || echo App/Support/server-url.local)"
+else
+  echo "warning: no Relay server URL. Put it in App/Support/server-url.local or set RELAY_SERVER_URL." >&2
+fi
 
 # Sign with a stable identity so macOS keeps Relay's Accessibility and Keychain
 # approvals across rebuilds: $SIGN_IDENTITY, else a "Relay Dev" identity in the login

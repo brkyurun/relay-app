@@ -24,7 +24,7 @@ The script signs the app ad hoc. macOS ties Keychain access to the signature, so
 
 Relay sends alerts through one shared Telegram bot run by the Relay server ([relay-backend](https://github.com/brkyurun/relay-backend)), so nobody needs their own bot. In Settings › Telegram, click **Connect Telegram**, then press **Start** in the chat that opens. Relay shows your Telegram name once it's connected. To disconnect, use **Disconnect** in Settings or send `/stop` to the bot.
 
-The app stores only a device token in the login Keychain (service `com.brkyurun.relay`). The server address comes from `RelayServerURL` in `App/Support/Info.plist`. See the [relay-backend](https://github.com/brkyurun/relay-backend) README to deploy the server.
+The app stores only a device token in the login Keychain (service `com.brkyurun.relay`). The server address is kept out of this public repo: put it in `App/Support/server-url.local` (gitignored, one line) or set `RELAY_SERVER_URL`, and `scripts/build-app.sh` writes it into the built app. `App/Support/Info.plist` keeps a placeholder. See the [relay-backend](https://github.com/brkyurun/relay-backend) README to deploy the server.
 
 ## Settings
 
@@ -63,3 +63,13 @@ App/
 scripts/build-app.sh               builds and signs Relay.app
 scripts/make-icon.py               redraws App/Support/AppIcon.png and .icns (needs Pillow)
 ```
+
+## Contributing
+
+This repo is public, so every commit's email shows on GitHub. Commit with your GitHub noreply address and turn on the push check once per clone:
+
+```sh
+git config user.email "<id>+<login>@users.noreply.github.com"
+git config core.hooksPath .githooks   # refuses pushes of commits with a personal email
+```
+

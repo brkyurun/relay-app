@@ -15,6 +15,9 @@ xcuserdata/
 __pycache__/
 *.pyc
 
+# Local-only settings, such as the Relay server address (App/Support/server-url.local)
+*.local
+
 # Secrets, signing and notarization credentials
 .env
 .env.*

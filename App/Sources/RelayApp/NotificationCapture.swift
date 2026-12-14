@@ -178,12 +178,24 @@ enum BannerParser {
     /// come back as new alerts ("New Microsoft Outlook message from …").
     static let ignoredAppNames = ["telegram"]
 
-    /// Wording Relay itself sends to Telegram. A banner containing it is Relay's own
-    /// message shown by some other app, never a real Outlook or Teams alert.
-    static let ownPhrases = ["new microsoft outlook message", "new microsoft teams message",
-                             "microsoft outlook ·", "microsoft teams ·",
-                             "test message from relay", "connected to relay", "relay on your mac",
-                             "relaymacbot", "relaybot"]
+    /// How Relay's own Telegram messages begin. A banner line that starts this way is
+    /// Relay's message shown by some other app, never a real Outlook or Teams alert.
+    /// Matching only line starts (not anywhere) means an email that merely mentions these
+    /// words can't silence its own alert.
+    static let ownPrefixes = ["new microsoft outlook message", "new microsoft teams message",
+                              "microsoft outlook · ", "microsoft teams · ",
+                              "👋 test message from relay", "✅ connected to relay", "👋 relay on your mac"]
+    /// The Relay bot's usernames, which only Relay's own messages name.
+    static let botNames = ["relaymacbot", "relaybot"]
+
+    /// Whether a banner shows one of Relay's own messages.
+    static func isOwnMessage(_ banner: Banner) -> Bool {
+        let lines = (banner.texts + banner.summary.components(separatedBy: ", "))
+            .map { $0.trimmingCharacters(in: .whitespaces).lowercased() }
+        return lines.contains { line in
+            ownPrefixes.contains { line.hasPrefix($0) } || botNames.contains { line.contains("@\($0)") || line == $0 }
+        }
+    }
 
     /// Whether queued text is an echo of Relay's own message (it names the Relay bot).
     static func isRelayEcho(_ text: String) -> Bool {
@@ -204,11 +216,15 @@ enum BannerParser {
     /// The watched app a banner belongs to, if any. Matches only the banner's app
     /// identity, never its title or body, so a message that mentions "Microsoft Outlook"
     /// in another app (like Relay's own Telegram messages) isn't taken for an Outlook alert.
+    ///
+    /// Banners without a description are never matched: their label would be their first
+    /// line, which the sender controls (a web notification titled "Microsoft Teams", or a
+    /// contact named "Outlook"), so anyone could make their message pass as a work alert.
     static func app(for banner: Banner, in apps: [WatchedApp]) -> WatchedApp? {
+        guard !banner.summary.trimmingCharacters(in: .whitespaces).isEmpty else { return nil }
         let label = appLabel(of: banner).lowercased()
         guard !label.isEmpty, !ignoredAppNames.contains(where: { label.contains($0) }) else { return nil }
-        let everything = ([banner.summary] + banner.texts).joined(separator: "\n").lowercased()
-        guard !ownPhrases.contains(where: { everything.contains($0) }) else { return nil }
+        guard !isOwnMessage(banner) else { return nil }
         return apps.first { names(for: $0).contains { $0.lowercased() == label } }
     }
 
@@ -222,9 +238,19 @@ enum BannerParser {
                 .components(separatedBy: ", ")
                 .filter { !appNames.contains($0.lowercased()) && !$0.isEmpty }
         }
-        let sender = parts.first
-        let preview = parts.dropFirst().joined(separator: " — ")
+        // The first line is usually the sender. When it doesn't look like a name (a meeting
+        // reminder, a subject line, a group chat's last message), treat it as content, so it
+        // stays on the Mac when previews are off.
+        let sender = parts.first.flatMap { looksLikeName($0) ? $0 : nil }
+        let preview = (sender == nil ? parts : Array(parts.dropFirst())).joined(separator: " — ")
         return CapturedAlert(appName: app.name, sender: sender, preview: preview.isEmpty ? nil : preview)
+    }
+
+    /// A person's or chat's name: short, a few words, no sentence punctuation.
+    static func looksLikeName(_ text: String) -> Bool {
+        let words = text.split(whereSeparator: \.isWhitespace)
+        return text.count <= 40 && (1...5).contains(words.count)
+            && text.rangeOfCharacter(from: CharacterSet(charactersIn: ":?!\n")) == nil
     }
 
     private static func isTimestamp(_ text: String) -> Bool {

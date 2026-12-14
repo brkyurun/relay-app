@@ -195,7 +195,7 @@ final class AppState: ObservableObject {
             }
             await flushOutbox()
             return .ready
-        } catch TelegramError.api(code: 403, _) {
+        } catch TelegramError.api(code: 403?, _) {
             return .needsStart
         }
     }

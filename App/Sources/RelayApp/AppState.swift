@@ -459,6 +459,21 @@ final class AppState: ObservableObject {
     /// Sends a formatted message now, or queues it if that isn't possible.
     private static let log = Logger(subsystem: "com.brkyurun.relay", category: "send")
 
+    /// An error for the log without its details: a URLError's description includes the
+    /// server address, and other errors could carry text from the request.
+    static func logSummary(_ error: Error) -> String {
+        switch error {
+        case let error as RelayError:
+            if case .server(let status, let code, _) = error { return "server \(status) \(code)" }
+            return "relay \(error)"
+        case let error as URLError:
+            return "network \(error.code.rawValue)"
+        default:
+            let ns = error as NSError
+            return "\(ns.domain) \(ns.code)"
+        }
+    }
+
     func relay(_ text: String) async {
         // The launch-time pairing check can fail (Keychain prompt, no network): ask the
         // server again before queueing.
@@ -472,7 +487,7 @@ final class AppState: ObservableObject {
         do {
             try await send(text)
         } catch {
-            Self.log.error("Send failed, queued: \(String(describing: error), privacy: .public)")
+            Self.log.error("Send failed, queued: \(Self.logSummary(error), privacy: .public)")
             enqueue(text)
         }
     }
@@ -504,7 +519,7 @@ final class AppState: ObservableObject {
                 // The server allows one message per second per Mac.
                 if !outbox.isEmpty { try? await Task.sleep(for: .seconds(1.1)) }
             } catch {
-                Self.log.error("Outbox send failed: \(String(describing: error), privacy: .public)")
+                Self.log.error("Outbox send failed: \(Self.logSummary(error), privacy: .public)")
                 return
             }
         }

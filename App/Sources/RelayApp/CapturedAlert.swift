@@ -16,8 +16,9 @@ struct CapturedAlert: Equatable {
         return "\(appName)\(sender.map { " · \($0)" } ?? ""): \(preview)"
     }
 
-    /// The Telegram message for a batch of alerts.
+    /// The Telegram message for a batch of alerts: one message, with a "-----" line
+    /// between notifications.
     static func message(for alerts: [CapturedAlert], includePreviews: Bool) -> String {
-        alerts.map { $0.line(includePreview: includePreviews) }.joined(separator: "\n")
+        alerts.map { $0.line(includePreview: includePreviews) }.joined(separator: "\n-----\n")
     }
 }

@@ -21,7 +21,7 @@ enum RelayError: LocalizedError {
     }
 }
 
-/// Client for the Relay server (see server/README.md), which owns the shared
+/// Client for the Relay server (github.com/brkyurun/relay-backend), which owns the shared
 /// Telegram bot and forwards alerts to the chat this Mac is paired with.
 struct RelayClient {
     struct Pairing: Decodable {

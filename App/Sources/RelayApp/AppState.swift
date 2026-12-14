@@ -208,6 +208,11 @@ final class AppState: ObservableObject {
         updateCapture()
     }
 
+    /// Alerts relayed in the last 10 minutes, keyed by app, sender and text.
+    private var recentAlertKeys: [String: Date] = [:]
+    /// True while `flushOutbox` is sending, so two flushes can't send the same item.
+    private var isFlushing = false
+
     private func handle(_ banner: Banner) {
         let app = BannerParser.app(for: banner, in: watchedApps)
         if app == nil {
@@ -222,6 +227,13 @@ final class AppState: ObservableObject {
         )
         if recentBanners.count > 10 { recentBanners.removeLast(recentBanners.count - 10) }
         guard relayed, let alert else { return }
+        // The same notification is often read more than once: its time label changes
+        // ("now" → "1m"), it moves into a stack, or it's shown again. Relay each one once.
+        let key = [alert.appName, alert.sender ?? "", alert.preview ?? ""].joined(separator: "\u{1F}")
+        let now = Date.now
+        recentAlertKeys = recentAlertKeys.filter { now.timeIntervalSince($0.value) < 600 }
+        guard recentAlertKeys[key] == nil else { return }
+        recentAlertKeys[key] = now
         batcher.add(alert)
         batchedCount = batcher.count
     }
@@ -438,7 +450,7 @@ final class AppState: ObservableObject {
         // The launch-time pairing check can fail (Keychain prompt, no network): ask the
         // server again before queueing.
         if !isConfigured { _ = try? await refreshStatus() }
-        guard isConfigured, outbox.isEmpty else {
+        guard isConfigured, outbox.isEmpty, !isFlushing else {
             Self.log.notice("Queued (paired: \(self.isConfigured, privacy: .public), already queued: \(self.outbox.count, privacy: .public))")
             enqueue(text)
             if isConfigured { await flushOutbox() }
@@ -465,6 +477,9 @@ final class AppState: ObservableObject {
     /// Sends queued alerts in order, stopping at the first failure. Does nothing while
     /// queued alerts wait for the user to confirm a newly connected chat.
     func flushOutbox() async {
+        guard !isFlushing else { return }
+        isFlushing = true
+        defer { isFlushing = false }
         outbox = OutboxStore.pruned(outbox)
         if outbox.isEmpty { outboxNeedsConfirmation = false }
         guard !outboxNeedsConfirmation else { return }

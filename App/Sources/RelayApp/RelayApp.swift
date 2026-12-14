@@ -6,11 +6,11 @@ struct RelayApp: App {
 
     var body: some Scene {
         MenuBarExtra {
-            MenuContent()
+            MenuPanel()
                 .environmentObject(state)
         } label: {
             Image(nsImage: MenuBarIcon.image(enabled: state.isEnabled))
         }
-        .menuBarExtraStyle(.menu)
+        .menuBarExtraStyle(.window)
     }
 }

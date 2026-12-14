@@ -1,10 +1,14 @@
-// swift-tools-version:5.9
+// swift-tools-version:6.2
 import PackageDescription
 
 let package = Package(
     name: "RelayApp",
-    platforms: [.macOS(.v13)],
+    platforms: [.macOS(.v26)],
     targets: [
-        .executableTarget(name: "RelayApp", path: "Sources/RelayApp")
+        .executableTarget(
+            name: "RelayApp",
+            path: "Sources/RelayApp",
+            swiftSettings: [.swiftLanguageMode(.v5)]
+        )
     ]
 )

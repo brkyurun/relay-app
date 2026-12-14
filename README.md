@@ -6,8 +6,8 @@ Status: menu-bar skeleton with Telegram settings and a test message. Notificatio
 
 ## Requirements
 
-- macOS 13 or later
-- Xcode 15+ or the Swift 5.9+ command line tools
+- macOS 26 (Tahoe) or later, for the Liquid Glass UI
+- Xcode 26+ (Swift 6.2+)
 
 ## Build and run
 
@@ -22,18 +22,17 @@ The script signs the app ad hoc. macOS ties Keychain access to the signature, so
 
 ## Set up Telegram
 
-1. In Telegram, message [@BotFather](https://t.me/BotFather), send `/newbot`, and copy the token.
-2. Send any message to your new bot (it can only message you after you message it first).
-3. Click the `>>` icon in the menu bar, choose **Settings…**, paste the token, press **Find…** and pick your chat.
-4. Press **Save & Send Test**. You should get a message on your phone.
+Relay messages you through your own Telegram bot. Click the `>>` icon in the menu bar, then **Set Up** (or **Settings**), and follow the three steps:
 
-The bot token is stored in your login Keychain (service `com.brkyurun.relay`). The chat ID is kept in user defaults.
+1. **Create your bot.** Open [@BotFather](https://t.me/BotFather), send `/newbot`, and paste the token into Relay. Relay checks it with Telegram (`getMe`) and stores it in your login Keychain (service `com.brkyurun.relay`).
+2. **Link your chat.** Press **Open @yourbot in Telegram**, then **Start** in Telegram. Relay waits for that message (`getUpdates`), saves your chat, and sends a confirmation. A bot can only message people who have started a chat with it, which is why this step is needed. You can also enter a chat ID by hand.
+3. **Send a test** to check it reaches your phone.
 
-## Menu
+## Menu bar panel
 
-- **Relay Enabled**: when off, Relay does not read or queue any notifications. The `>>` icon is dimmed and crossed out while paused.
-- **Send Test Message**: sends a test message to the configured chat.
-- **Settings…** and **Quit Relay**.
+- The switch at the top turns relaying on and off. While off, Relay does not read or queue any notifications, and the `>>` icon is dimmed and crossed out.
+- The Telegram card shows which chat you're linked to, or a **Set Up** button.
+- **Send Test**, **Settings**, and Quit.
 
 ## Layout
 
@@ -43,11 +42,12 @@ App/
   Support/Info.plist
   Sources/RelayApp/
     RelayApp.swift                 app entry, MenuBarExtra
-    AppState.swift                 enabled flag, chat ID, token access, send()
+    AppState.swift                 enabled flag, bot and chat, send()
     KeychainStore.swift            generic-password Keychain wrapper
-    TelegramClient.swift           Bot API sendMessage and getUpdates
-    MenuContent.swift              menu items
-    SettingsView.swift             settings form
+    TelegramClient.swift           Bot API getMe, sendMessage, getUpdates
+    MenuPanel.swift                menu bar panel (Liquid Glass)
+    SetupView.swift                guided Telegram setup
+    Theme.swift                    colors, glass card, backdrop
     SettingsWindowController.swift opens settings for a menu-bar-only app
     MenuBarIcon.swift              ">>" menu bar icon, drawn in code
 scripts/build-app.sh               builds and signs Relay.app

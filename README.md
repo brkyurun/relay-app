@@ -22,9 +22,9 @@ The script signs the app ad hoc. macOS ties Keychain access to the signature, so
 
 ## Connect Telegram
 
-Relay sends alerts through one shared Telegram bot run by the Relay server (`server/`), so nobody needs their own bot. In Settings › Telegram, click **Connect Telegram**, then press **Start** in the chat that opens. Relay shows your Telegram name once it's connected. To disconnect, use **Disconnect** in Settings or send `/stop` to the bot.
+Relay sends alerts through one shared Telegram bot run by the Relay server ([relay-backend](https://github.com/brkyurun/relay-backend)), so nobody needs their own bot. In Settings › Telegram, click **Connect Telegram**, then press **Start** in the chat that opens. Relay shows your Telegram name once it's connected. To disconnect, use **Disconnect** in Settings or send `/stop` to the bot.
 
-The app stores only a device token in the login Keychain (service `com.brkyurun.relay`). The server address comes from `RelayServerURL` in `App/Support/Info.plist`. See [server/README.md](server/README.md) to deploy the server.
+The app stores only a device token in the login Keychain (service `com.brkyurun.relay`). The server address comes from `RelayServerURL` in `App/Support/Info.plist`. See the [relay-backend](https://github.com/brkyurun/relay-backend) README to deploy the server.
 
 ## Settings
 
@@ -62,5 +62,4 @@ App/
     MenuBarIcon.swift              ">>" menu bar icon, drawn in code
 scripts/build-app.sh               builds and signs Relay.app
 scripts/make-icon.py               redraws App/Support/AppIcon.png and .icns (needs Pillow)
-server/                            Cloudflare Worker for the shared bot (see server/README.md)
 ```

@@ -174,6 +174,7 @@ final class AppState: ObservableObject {
     /// Reads banners only while relaying is on and Accessibility is allowed.
     private func updateCapture() {
         hasAccessibility = NotificationCapture.hasPermission
+        Self.log.notice("Capture: relaying \(self.isEnabled, privacy: .public), accessibility \(self.hasAccessibility, privacy: .public)")
         if isEnabled && hasAccessibility {
             capture.start()
         } else {
@@ -426,7 +427,12 @@ final class AppState: ObservableObject {
     func send(_ text: String) async throws {
         guard isPaired else { throw RelayError.notConnected }
         do {
-            try await client().send(text)
+            // Run the request in its own task so it always finishes. Callers run inside tasks
+            // that get cancelled (a closed menu panel's .task, the batcher's timer when a new
+            // alert arrives); a cancelled request could still reach Telegram while Relay
+            // counted it as failed and sent it again later.
+            let client = try client()
+            try await Task { try await client.send(text) }.value
         } catch let error as RelayError where error.status == 410 || error.status == 409 || error.status == 401 {
             // Unpaired on the server side (e.g. /stop in Telegram, or the bot was blocked).
             if error.status == 401 { try? keychain.delete() }
@@ -480,7 +486,8 @@ final class AppState: ObservableObject {
         guard !isFlushing else { return }
         isFlushing = true
         defer { isFlushing = false }
-        outbox = OutboxStore.pruned(outbox)
+        // Drop alerts queued by an earlier build that relayed Relay's own Telegram messages.
+        outbox = OutboxStore.pruned(outbox).filter { !BannerParser.isRelayEcho($0.text) }
         if outbox.isEmpty { outboxNeedsConfirmation = false }
         guard !outboxNeedsConfirmation else { return }
         while isConfigured, let next = outbox.first {

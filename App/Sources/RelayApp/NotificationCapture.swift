@@ -185,6 +185,12 @@ enum BannerParser {
                              "test message from relay", "connected to relay", "relay on your mac",
                              "relaymacbot", "relaybot"]
 
+    /// Whether queued text is an echo of Relay's own message (it names the Relay bot).
+    static func isRelayEcho(_ text: String) -> Bool {
+        let lower = text.lowercased()
+        return lower.contains("relaybot") || lower.contains("relaymacbot")
+    }
+
     /// The app a banner names as its sender: the first part of its description
     /// ("Microsoft Teams, Ayşe, …"), or, without a description, its first text.
     static func appLabel(of banner: Banner) -> String {

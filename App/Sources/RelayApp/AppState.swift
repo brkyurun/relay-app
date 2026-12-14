@@ -1,4 +1,5 @@
 import Foundation
+import OSLog
 import ServiceManagement
 import SwiftUI
 
@@ -367,6 +368,8 @@ final class AppState: ObservableObject {
             isPaired = status.paired
             chatName = status.chatName
             if isPaired && !wasPaired && !outbox.isEmpty { outboxNeedsConfirmation = true }
+            // Send anything queued while the pairing state was unknown.
+            if isPaired && !outboxNeedsConfirmation && !outbox.isEmpty { await flushOutbox() }
             return isPaired
         } catch let error as RelayError where error.status == 401 {
             try? keychain.delete()
@@ -425,11 +428,14 @@ final class AppState: ObservableObject {
     }
 
     /// Sends a formatted message now, or queues it if that isn't possible.
+    private static let log = Logger(subsystem: "com.brkyurun.relay", category: "send")
+
     func relay(_ text: String) async {
         // The launch-time pairing check can fail (Keychain prompt, no network): ask the
         // server again before queueing.
         if !isConfigured { _ = try? await refreshStatus() }
         guard isConfigured, outbox.isEmpty else {
+            Self.log.notice("Queued (paired: \(self.isConfigured, privacy: .public), already queued: \(self.outbox.count, privacy: .public))")
             enqueue(text)
             if isConfigured { await flushOutbox() }
             return
@@ -437,6 +443,7 @@ final class AppState: ObservableObject {
         do {
             try await send(text)
         } catch {
+            Self.log.error("Send failed, queued: \(String(describing: error), privacy: .public)")
             enqueue(text)
         }
     }
@@ -464,6 +471,7 @@ final class AppState: ObservableObject {
                 // The server allows one message per second per Mac.
                 if !outbox.isEmpty { try? await Task.sleep(for: .seconds(1.1)) }
             } catch {
+                Self.log.error("Outbox send failed: \(String(describing: error), privacy: .public)")
                 return
             }
         }

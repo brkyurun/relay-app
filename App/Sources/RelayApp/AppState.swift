@@ -29,6 +29,7 @@ final class AppState: ObservableObject {
         static let activeHoursEnabled = "activeHoursEnabled"
         static let includePreviews = "includeMessagePreviews"
         static let outboxNeedsConfirmation = "outboxNeedsConfirmation"
+        static let tokenRotatedAt = "deviceTokenRotatedAt"
         static let activeStart = "activeHoursStartMinutes"
         static let activeEnd = "activeHoursEndMinutes"
         /// Plain-text outbox from earlier builds; migrated into `OutboxStore` and removed.
@@ -226,6 +227,7 @@ final class AppState: ObservableObject {
         let pairing = try await client.createDevice()
         guard let token = pairing.token else { throw RelayError.invalidResponse }
         try keychain.save(token)
+        defaults.set(Date.now, forKey: Keys.tokenRotatedAt)
         return pairing
     }
 
@@ -239,6 +241,25 @@ final class AppState: ObservableObject {
         return false
     }
 
+    /// How often the device token is replaced.
+    static let tokenRotationInterval: TimeInterval = 30 * 24 * 60 * 60
+
+    /// Replaces the device token if it's older than `tokenRotationInterval`. The new token
+    /// is saved before it's ever used, and the server keeps the old one valid until then,
+    /// so a failure at any step leaves a working token.
+    private func rotateTokenIfDue(_ client: RelayClient) async {
+        let last = defaults.object(forKey: Keys.tokenRotatedAt) as? Date
+        guard let last else {
+            defaults.set(Date.now, forKey: Keys.tokenRotatedAt) // Start the clock on first run.
+            return
+        }
+        guard Date.now.timeIntervalSince(last) > Self.tokenRotationInterval,
+              let token = try? await client.rotateToken(),
+              (try? keychain.save(token)) != nil
+        else { return }
+        defaults.set(Date.now, forKey: Keys.tokenRotatedAt)
+    }
+
     /// Asks the server whether this Mac is paired; flushes queued alerts once it is.
     @discardableResult
     func refreshStatus() async throws -> Bool {
@@ -249,6 +270,7 @@ final class AppState: ObservableObject {
         }
         do {
             let status = try await client.status()
+            await rotateTokenIfDue(client)
             let wasPaired = isPaired
             isPaired = status.paired
             chatName = status.chatName

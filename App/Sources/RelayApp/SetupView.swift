@@ -366,6 +366,17 @@ struct SetupView: View {
         }
         .scrollBounceBehavior(.basedOnSize)
         .background(GlassBackdrop())
+        // The title bar is transparent and the content runs under it, so give that
+        // strip an explicit drag handle. The traffic-light buttons sit above it.
+        .overlay(alignment: .top) {
+            Color.clear
+                .frame(maxWidth: .infinity)
+                .frame(height: 32)
+                .contentShape(.rect)
+                .gesture(WindowDragGesture())
+                .allowsWindowActivationEvents(true)
+                .ignoresSafeArea()
+        }
         .animation(.smooth, value: tab)
         .onAppear { if !state.isConfigured { tab = .telegram } }
     }

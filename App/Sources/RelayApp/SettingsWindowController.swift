@@ -21,7 +21,9 @@ final class SettingsWindowController {
             window.styleMask = [.titled, .closable, .fullSizeContentView]
             window.titlebarAppearsTransparent = true
             window.titleVisibility = .hidden
-            window.isMovableByWindowBackground = true
+            // Only the title bar strip moves the window (see SetupView); dragging anywhere
+            // else, e.g. selecting text in the token field, must not move it.
+            window.isMovableByWindowBackground = false
             window.isReleasedWhenClosed = false
             window.center()
             self.window = window

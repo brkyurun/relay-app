@@ -28,6 +28,14 @@ Relay messages you through your own Telegram bot. Click the `>>` icon in the men
 2. **Link your chat.** Press **Open @yourbot in Telegram**, then **Start** in Telegram. Relay waits for that message (`getUpdates`), saves your chat, and sends a confirmation. A bot can only message people who have started a chat with it, which is why this step is needed. You can also enter a chat ID by hand.
 3. **Send a test** to check it reaches your phone.
 
+## Settings
+
+- **General:** Light / Dark / System theme (dark uses a deep navy tint), launch at login, the batch interval (how long Relay waits after a notification so follow-ups go out as one message; default 30s), and active hours (Relay only works inside this window while it's on; overnight windows are fine).
+- **Telegram:** the setup steps above, plus **Change Bot** (swaps only the token and keeps your chat; if the new token fails, the old one stays in use) and **Remove Bot** (says goodbye in the chat, deletes the token, forgets the chat and turns relaying off).
+- **Apps:** which apps to watch. Outlook and Teams are there by default; add any other app with **Add App…** and switch each on or off.
+
+Alerts that can't be sent (no bot, or Telegram unreachable) are queued, kept across restarts, and sent once a bot is connected again.
+
 ## Menu bar panel
 
 - The switch at the top turns relaying on and off. While off, Relay does not read or queue any notifications, and the `>>` icon is dimmed and crossed out.
@@ -46,7 +54,11 @@ App/
     KeychainStore.swift            generic-password Keychain wrapper
     TelegramClient.swift           Bot API getMe, sendMessage, getUpdates
     MenuPanel.swift                menu bar panel (Liquid Glass)
-    SetupView.swift                guided Telegram setup
+    SetupView.swift                settings window and Telegram setup
+    GeneralSettings.swift          theme, login item, interval, active hours
+    AppsSettings.swift             watched apps list
+    ThemePicker.swift              glass segmented switch
+    AppTheme.swift                 light / dark / system
     Theme.swift                    colors, glass card, backdrop
     SettingsWindowController.swift opens settings for a menu-bar-only app
     MenuBarIcon.swift              ">>" menu bar icon, drawn in code

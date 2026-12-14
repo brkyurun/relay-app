@@ -1,8 +1,8 @@
 import SwiftUI
 
-/// Settings: appearance, plus the guided Telegram setup (connect a bot,
-/// link your chat, send a test) and bot management (change or remove).
-struct SetupView: View {
+/// The Telegram part of Settings: guided setup (connect a bot, link your
+/// chat, send a test) plus Change Bot and Remove Bot.
+struct TelegramSettings: View {
     @EnvironmentObject private var state: AppState
 
     @State private var tokenInput = ""
@@ -20,73 +20,23 @@ struct SetupView: View {
     @State private var isSending = false
 
     var body: some View {
-        ScrollView {
-            GlassEffectContainer(spacing: 14) {
-                VStack(alignment: .leading, spacing: 14) {
-                    header
-                    appearanceSection
-                    sectionTitle("Telegram")
-                    botStep
-                    chatStep
-                    testStep
-                }
+        VStack(alignment: .leading, spacing: 14) {
+            botStep
+            chatStep
+            testStep
+            if !state.outbox.isEmpty {
+                StatusLine(kind: .info, text: "\(state.outbox.count) alert\(state.outbox.count == 1 ? "" : "s") waiting. They'll be sent once your bot and chat are connected.")
             }
-            .padding(24)
-            .padding(.top, 12)
         }
-        .scrollBounceBehavior(.basedOnSize)
-        .frame(width: 500)
-        .frame(minHeight: 560)
-        .background(GlassBackdrop())
         .animation(.smooth, value: state.isBotConnected)
         .animation(.smooth, value: state.isConfigured)
         .animation(.smooth, value: linkTask == nil)
         .animation(.smooth, value: isChangingBot)
         .onDisappear { stopLinking() }
         .confirmationDialog("Remove your Telegram bot?", isPresented: $confirmRemove) {
-            Button("Remove Bot", role: .destructive) { removeBot() }
+            Button("Remove Bot", role: .destructive) { Task { await removeBot() } }
         } message: {
-            Text("Relay will delete the bot token from Keychain and forget your linked chat. The bot itself stays in Telegram; delete it with @BotFather if you no longer need it.")
-        }
-    }
-
-    // MARK: Header
-
-    private var header: some View {
-        HStack(spacing: 14) {
-            Image(nsImage: NSApp.applicationIconImage)
-                .resizable()
-                .frame(width: 56, height: 56)
-            VStack(alignment: .leading, spacing: 4) {
-                Text("Relay Settings").font(.title2.bold())
-                Text("Relay messages you through your own private Telegram bot. Only you can talk to it, and it only sends to the chat you link here.")
-                    .font(.callout)
-                    .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-        }
-        .padding(.bottom, 4)
-    }
-
-    private func sectionTitle(_ title: String) -> some View {
-        Text(title)
-            .font(.subheadline.weight(.semibold))
-            .foregroundStyle(.secondary)
-            .padding(.top, 4)
-            .padding(.leading, 4)
-    }
-
-    // MARK: Appearance
-
-    private var appearanceSection: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            sectionTitle("Appearance")
-            GlassCard {
-                VStack(alignment: .leading, spacing: 10) {
-                    Text("Theme").font(.headline)
-                    ThemePicker(selection: $state.theme)
-                }
-            }
+            Text("Relay will say goodbye in your chat, delete the bot token from Keychain, forget your chat and turn relaying off. Queued alerts are kept until you connect a bot again. The bot itself stays in Telegram; delete it with @BotFather if you no longer need it.")
         }
     }
 
@@ -113,6 +63,7 @@ struct SetupView: View {
                         .buttonStyle(.glass)
                         .tint(.red)
                 }
+                if let botStatus { botStatus }
             } else {
                 VStack(alignment: .leading, spacing: 10) {
                     Text("In Telegram, open **@BotFather**, send **/newbot**, pick a name, and copy the token it gives you.")
@@ -233,20 +184,34 @@ struct SetupView: View {
     private func verifyBot() async {
         isVerifying = true
         defer { isVerifying = false }
+        let changing = isChangingBot
+        let oldBot = state.botUsername
         do {
-            try await state.connectBot(token: tokenInput)
+            let result = try await state.connectBot(token: tokenInput)
             tokenInput = ""
-            botStatus = nil
             isChangingBot = false
+            switch result {
+            case .ready:
+                botStatus = changing ? StatusLine(kind: .success, text: "Switched to @\(state.botUsername ?? "your new bot").") : nil
+            case .needsStart:
+                botStatus = StatusLine(kind: .info, text: "Switched bots. Press Start with @\(state.botUsername ?? "the new bot") in Telegram so it can message you.")
+                if let username = state.botUsername, let url = URL(string: "https://t.me/\(username)?start=relay") {
+                    NSWorkspace.shared.open(url)
+                }
+            }
         } catch {
-            botStatus = StatusLine(kind: .failure, text: error.localizedDescription)
+            if changing, let oldBot {
+                botStatus = StatusLine(kind: .failure, text: "Couldn't connect the new bot: \(error.localizedDescription) Your current bot @\(oldBot) is still connected and working.")
+            } else {
+                botStatus = StatusLine(kind: .failure, text: error.localizedDescription)
+            }
         }
     }
 
-    private func removeBot() {
+    private func removeBot() async {
         stopLinking()
         do {
-            try state.disconnectBot()
+            try await state.removeBot()
             isChangingBot = false
             testStatus = nil
             chatStatus = nil
@@ -321,5 +286,68 @@ private struct StepCard<Content: View>: View {
         }
         .disabled(!isEnabled)
         .opacity(isEnabled ? 1 : 0.5)
+    }
+}
+
+/// The settings window: General, Telegram and Apps tabs on a glass backdrop.
+struct SetupView: View {
+    enum Tab: String, CaseIterable, Identifiable {
+        case general, telegram, apps
+        var id: String { rawValue }
+        var title: String {
+            switch self {
+            case .general: "General"
+            case .telegram: "Telegram"
+            case .apps: "Apps"
+            }
+        }
+        var symbol: String {
+            switch self {
+            case .general: "gearshape"
+            case .telegram: "paperplane"
+            case .apps: "square.grid.2x2"
+            }
+        }
+    }
+
+    @EnvironmentObject private var state: AppState
+    @State private var tab: Tab
+
+    init(initialTab: Tab? = nil) {
+        _tab = State(initialValue: initialTab ?? .general)
+    }
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 16) {
+                HStack(spacing: 12) {
+                    Image(nsImage: NSApp.applicationIconImage)
+                        .resizable()
+                        .frame(width: 44, height: 44)
+                    Text("Relay Settings").font(.title2.bold())
+                }
+                GlassSegmentedPicker(
+                    options: Tab.allCases,
+                    selection: $tab,
+                    title: \.title,
+                    symbol: \.symbol,
+                    accessibilityLabel: "Settings section"
+                )
+                Group {
+                    switch tab {
+                    case .general: GeneralSettings()
+                    case .telegram: TelegramSettings()
+                    case .apps: AppsSettings()
+                    }
+                }
+                .transition(.opacity)
+            }
+            .padding(24)
+            .padding(.top, 12)
+        }
+        .scrollBounceBehavior(.basedOnSize)
+        .background(GlassBackdrop())
+        .animation(.smooth, value: tab)
+        .onAppear { if !state.isConfigured { tab = .telegram } }
     }
 }

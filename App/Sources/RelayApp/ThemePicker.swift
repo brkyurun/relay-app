@@ -1,32 +1,37 @@
 import SwiftUI
 
-/// A three-way Liquid Glass switch for Light / Dark / System. The selected
-/// option is a glass "thumb" that morphs from one segment to the next.
-struct ThemePicker: View {
-    @Binding var selection: AppTheme
+/// A Liquid Glass segmented switch. The selected option is a tinted glass
+/// "thumb" that morphs from one segment to the next.
+struct GlassSegmentedPicker<Option: Hashable & Identifiable>: View {
+    let options: [Option]
+    @Binding var selection: Option
+    let title: (Option) -> String
+    let symbol: (Option) -> String
+    var accessibilityLabel = ""
+
     @Namespace private var glass
 
     var body: some View {
         GlassEffectContainer(spacing: 0) {
             HStack(spacing: 4) {
-                ForEach(AppTheme.allCases) { theme in
-                    segment(theme)
+                ForEach(options) { option in
+                    segment(option)
                 }
             }
             .padding(4)
             .glassEffect(.regular, in: .capsule)
         }
         .accessibilityElement(children: .contain)
-        .accessibilityLabel("Theme")
+        .accessibilityLabel(accessibilityLabel)
     }
 
     @ViewBuilder
-    private func segment(_ theme: AppTheme) -> some View {
-        let isSelected = theme == selection
+    private func segment(_ option: Option) -> some View {
+        let isSelected = option == selection
         Button {
-            withAnimation(.bouncy(duration: 0.35)) { selection = theme }
+            withAnimation(.bouncy(duration: 0.35)) { selection = option }
         } label: {
-            Label(theme.title, systemImage: theme.symbol)
+            Label(title(option), systemImage: symbol(option))
                 .font(.callout.weight(isSelected ? .semibold : .regular))
                 .frame(maxWidth: .infinity)
                 .padding(.vertical, 7)
@@ -43,5 +48,20 @@ struct ThemePicker: View {
             }
         }
         .accessibilityAddTraits(isSelected ? .isSelected : [])
+    }
+}
+
+/// Light / Dark / System switch.
+struct ThemePicker: View {
+    @Binding var selection: AppTheme
+
+    var body: some View {
+        GlassSegmentedPicker(
+            options: AppTheme.allCases,
+            selection: $selection,
+            title: \.title,
+            symbol: \.symbol,
+            accessibilityLabel: "Theme"
+        )
     }
 }

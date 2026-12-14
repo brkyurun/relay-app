@@ -24,6 +24,8 @@
     <string>26.0</string>
     <key>LSUIElement</key>
     <true/>
+    <key>RelayServerURL</key>
+    <string>https://relay.REPLACE-ME.workers.dev</string>
     <key>NSHighResolutionCapable</key>
     <true/>
 </dict>

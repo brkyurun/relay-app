@@ -23,6 +23,7 @@ struct MenuPanel: View {
         .padding(14)
         .frame(width: 330)
         .background(GlassBackdrop())
+        .task { try? await state.refreshStatus() }
         .animation(.smooth, value: state.isEnabled)
         .animation(.smooth, value: testResult?.text)
     }
@@ -109,7 +110,7 @@ struct MenuPanel: View {
                     VStack(alignment: .leading, spacing: 2) {
                         Text(state.chatName ?? "Telegram chat")
                             .font(.subheadline.weight(.semibold))
-                        Text(state.botUsername.map { "via @\($0)" } ?? "Connected")
+                        Text("Connected to Telegram")
                             .font(.caption)
                             .foregroundStyle(.secondary)
                     }
@@ -118,7 +119,7 @@ struct MenuPanel: View {
                 } else {
                     VStack(alignment: .leading, spacing: 2) {
                         Text("Telegram isn't set up").font(.subheadline.weight(.semibold))
-                        Text("Connect a bot so Relay can message you.")
+                        Text("Connect once so Relay can message you.")
                             .font(.caption)
                             .foregroundStyle(.secondary)
                             .fixedSize(horizontal: false, vertical: true)

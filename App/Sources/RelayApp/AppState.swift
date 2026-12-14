@@ -21,10 +21,8 @@ struct WatchedApp: Codable, Identifiable, Hashable {
 final class AppState: ObservableObject {
     private enum Keys {
         static let isEnabled = "isEnabled"
-        static let chatID = "telegramChatID"
         static let chatName = "telegramChatName"
-        static let botUsername = "telegramBotUsername"
-        static let botName = "telegramBotName"
+        static let isPaired = "telegramPaired"
         static let theme = "theme"
         static let batchDelay = "batchDelaySeconds"
         static let watchedApps = "watchedApps"
@@ -37,7 +35,8 @@ final class AppState: ObservableObject {
     static let batchDelayRange = 10...300
 
     private let defaults = UserDefaults.standard
-    private let keychain = KeychainStore(service: "com.brkyurun.relay", account: "telegram-bot-token")
+    /// This Mac's device token for the Relay server.
+    private let keychain = KeychainStore(service: "com.brkyurun.relay", account: "relay-device-token")
 
     // MARK: Published settings
 
@@ -76,11 +75,13 @@ final class AppState: ObservableObject {
         didSet { defaults.set(activeEnd, forKey: Keys.activeEnd) }
     }
 
-    @Published private(set) var hasBotToken: Bool
-    @Published private(set) var botUsername: String?
-    @Published private(set) var botName: String?
-    @Published private(set) var chatID: String?
-    @Published private(set) var chatName: String?
+    /// Whether the Relay server says this Mac is paired with a Telegram chat.
+    @Published private(set) var isPaired: Bool {
+        didSet { defaults.set(isPaired, forKey: Keys.isPaired) }
+    }
+    @Published private(set) var chatName: String? {
+        didSet { defaults.set(chatName, forKey: Keys.chatName) }
+    }
 
     /// Alerts that couldn't be sent yet (no bot, or Telegram unreachable).
     /// They are kept across restarts and sent once a bot is connected again.
@@ -90,11 +91,8 @@ final class AppState: ObservableObject {
 
     init() {
         isEnabled = defaults.bool(forKey: Keys.isEnabled)
-        chatID = defaults.string(forKey: Keys.chatID)
         chatName = defaults.string(forKey: Keys.chatName)
-        botUsername = defaults.string(forKey: Keys.botUsername)
-        botName = defaults.string(forKey: Keys.botName)
-        hasBotToken = (try? keychain.read())?.isEmpty == false
+        isPaired = defaults.bool(forKey: Keys.isPaired) && (try? keychain.read())?.isEmpty == false
         theme = AppTheme(rawValue: defaults.string(forKey: Keys.theme) ?? "") ?? .system
         let storedDelay = defaults.integer(forKey: Keys.batchDelay)
         batchDelay = storedDelay == 0 ? 30 : storedDelay
@@ -109,10 +107,19 @@ final class AppState: ObservableObject {
         activeEnd = defaults.object(forKey: Keys.activeEnd) as? Int ?? 18 * 60
         outbox = defaults.stringArray(forKey: Keys.outbox) ?? []
         theme.apply()
+        Self.removeLegacyBotToken()
     }
 
-    var isBotConnected: Bool { hasBotToken && botUsername != nil }
-    var isConfigured: Bool { hasBotToken && !(chatID ?? "").isEmpty }
+    /// Whether alerts can be sent: this Mac is paired with a Telegram chat.
+    var isConfigured: Bool { isPaired }
+
+    /// Earlier builds stored a personal bot token; the shared Relay bot replaces it.
+    private static func removeLegacyBotToken() {
+        try? KeychainStore(service: "com.brkyurun.relay", account: "telegram-bot-token").delete()
+        for key in ["telegramChatID", "telegramBotUsername", "telegramBotName"] {
+            UserDefaults.standard.removeObject(forKey: key)
+        }
+    }
 
     // MARK: Relay rules
 
@@ -166,93 +173,94 @@ final class AppState: ObservableObject {
         }
     }
 
-    // MARK: Bot
+    // MARK: Telegram pairing
 
-    enum BotChangeResult {
-        /// The bot can message your chat (or no chat is linked yet).
-        case ready
-        /// The new bot is saved but you need to press Start with it first.
-        case needsStart
+    private func client() throws -> RelayClient {
+        guard let url = RelayClient.configuredURL else { throw RelayError.misconfigured }
+        return RelayClient(baseURL: url, token: try keychain.read())
     }
 
-    /// Checks the token with Telegram (getMe) and only then saves it to the Keychain.
-    /// If the check fails, the previous token stays in place and keeps working.
-    /// Your linked chat is kept: a private chat's ID is your user ID, which is the same for every bot.
-    @discardableResult
-    func connectBot(token raw: String) async throws -> BotChangeResult {
-        let token = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !token.isEmpty else { throw TelegramError.notConfigured("Paste your bot token first.") }
-        let previousUsername = botUsername
-        let bot = try await TelegramClient(token: token).getMe()
-        try keychain.save(token)
-        hasBotToken = true
-        setBot(username: bot.username, name: bot.first_name)
-
-        guard isConfigured else { return .ready }
-        do {
-            if previousUsername != nil, previousUsername != bot.username {
-                try await send("🔁 Relay now sends alerts through this bot.")
+    /// Starts pairing: registers this Mac with the Relay server if needed and
+    /// returns the Telegram link that pairs it once the user presses Start.
+    func beginPairing() async throws -> RelayClient.Pairing {
+        var client = try client()
+        if client.token != nil {
+            do {
+                return try await client.newPairing()
+            } catch let error as RelayError where error.status == 401 {
+                try keychain.delete() // The server forgot this device: register again.
+                client.token = nil
             }
-            await flushOutbox()
-            return .ready
-        } catch TelegramError.api(code: 403?, _) {
-            return .needsStart
+        }
+        let pairing = try await client.createDevice()
+        guard let token = pairing.token else { throw RelayError.invalidResponse }
+        try keychain.save(token)
+        return pairing
+    }
+
+    /// Polls the server until the chat is paired or the code expires.
+    /// Returns true once paired; cancel the surrounding Task to stop.
+    func waitForPairing(until expiresAt: TimeInterval) async throws -> Bool {
+        while Date().timeIntervalSince1970 < expiresAt {
+            try await Task.sleep(for: .seconds(2))
+            if try await refreshStatus() { return true }
+        }
+        return false
+    }
+
+    /// Asks the server whether this Mac is paired; flushes queued alerts once it is.
+    @discardableResult
+    func refreshStatus() async throws -> Bool {
+        let client = try client()
+        guard client.token != nil else {
+            isPaired = false
+            return false
+        }
+        do {
+            let status = try await client.status()
+            let wasPaired = isPaired
+            isPaired = status.paired
+            chatName = status.chatName
+            if isPaired && !wasPaired { await flushOutbox() }
+            return isPaired
+        } catch let error as RelayError where error.status == 401 {
+            try? keychain.delete()
+            isPaired = false
+            chatName = nil
+            return false
         }
     }
 
-    /// Says goodbye in the chat (best effort), deletes the token, forgets the chat and turns relaying off.
-    /// Queued alerts are kept and sent once a bot is connected again.
-    func removeBot() async throws {
-        if isConfigured {
-            try? await send("👋 Relay has been disconnected. You won't get alerts here until you set it up again.")
+    /// Says goodbye in the chat, unregisters this Mac and turns relaying off.
+    /// Queued alerts are kept and sent once Telegram is connected again.
+    func disconnect() async throws {
+        if let client = try? client(), client.token != nil {
+            do {
+                try await client.deleteDevice()
+            } catch let error as RelayError where error.status == 401 {
+                // Already gone on the server.
+            }
         }
         try keychain.delete()
-        hasBotToken = false
-        setBot(username: nil, name: nil)
-        setChat(id: nil, name: nil)
+        isPaired = false
+        chatName = nil
         isEnabled = false
-    }
-
-    private func setBot(username: String?, name: String?) {
-        botUsername = username
-        botName = name
-        defaults.set(username, forKey: Keys.botUsername)
-        defaults.set(name, forKey: Keys.botName)
-    }
-
-    func telegramClient() throws -> TelegramClient {
-        guard let token = try keychain.read(), !token.isEmpty else {
-            throw TelegramError.notConfigured("Connect your bot first.")
-        }
-        return TelegramClient(token: token)
-    }
-
-    // MARK: Chat
-
-    func setChat(id: String?, name: String?) {
-        chatID = id
-        chatName = name
-        defaults.set(id, forKey: Keys.chatID)
-        defaults.set(name, forKey: Keys.chatName)
-    }
-
-    /// Waits until someone presses Start (or sends any message) in a private chat
-    /// with the bot, then saves that chat, sends a confirmation and any queued alerts.
-    func linkChatFromNextMessage() async throws {
-        let chat = try await telegramClient().waitForNextPrivateChat()
-        setChat(id: String(chat.id), name: chat.displayName)
-        try await send("✅ Relay is connected. Outlook and Teams alerts from your Mac will arrive here.")
-        await flushOutbox()
     }
 
     // MARK: Sending
 
-    /// Sends a message to the configured chat.
+    /// Sends a message to the paired chat through the Relay server.
     func send(_ text: String) async throws {
-        guard let chat = chatID, !chat.isEmpty else {
-            throw TelegramError.notConfigured("Link your Telegram chat first.")
+        guard isPaired else { throw RelayError.notConnected }
+        do {
+            try await client().send(text)
+        } catch let error as RelayError where error.status == 410 || error.status == 409 || error.status == 401 {
+            // Unpaired on the server side (e.g. /stop in Telegram, or the bot was blocked).
+            if error.status == 401 { try? keychain.delete() }
+            isPaired = false
+            chatName = nil
+            throw error
         }
-        try await telegramClient().sendMessage(chatID: chat, text: text)
     }
 
     /// Entry point for captured alerts: sends now, or queues if that isn't possible.
@@ -275,6 +283,8 @@ final class AppState: ObservableObject {
             do {
                 try await send(next)
                 outbox.removeFirst()
+                // The server allows one message per second per Mac.
+                if !outbox.isEmpty { try? await Task.sleep(for: .seconds(1.1)) }
             } catch {
                 return
             }

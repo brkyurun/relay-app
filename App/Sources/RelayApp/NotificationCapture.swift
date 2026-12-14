@@ -204,7 +204,12 @@ enum BannerParser {
     /// The watched app a banner belongs to, if any. Matches only the banner's app
     /// identity, never its title or body, so a message that mentions "Microsoft Outlook"
     /// in another app (like Relay's own Telegram messages) isn't taken for an Outlook alert.
+    ///
+    /// Banners without a description are never matched: their label would be their first
+    /// line, which the sender controls (a web notification titled "Microsoft Teams", or a
+    /// contact named "Outlook"), so anyone could make their message pass as a work alert.
     static func app(for banner: Banner, in apps: [WatchedApp]) -> WatchedApp? {
+        guard !banner.summary.trimmingCharacters(in: .whitespaces).isEmpty else { return nil }
         let label = appLabel(of: banner).lowercased()
         guard !label.isEmpty, !ignoredAppNames.contains(where: { label.contains($0) }) else { return nil }
         let everything = ([banner.summary] + banner.texts).joined(separator: "\n").lowercased()

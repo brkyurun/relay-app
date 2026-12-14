@@ -333,7 +333,7 @@ final class AppState: ObservableObject {
             do {
                 return try await client.newPairing()
             } catch let error as RelayError where error.status == 401 {
-                try keychain.delete() // The server forgot this device: register again.
+                forgetToken(ifStill: client.token) // The server forgot this device: register again.
                 client.token = nil
             }
         }
@@ -342,6 +342,14 @@ final class AppState: ObservableObject {
         try keychain.save(token)
         defaults.set(Date.now, forKey: Keys.tokenRotatedAt)
         return pairing
+    }
+
+    /// Deletes the stored device token after the server refused `token`, unless the Keychain
+    /// already holds a different one. A rotation can save a new token while an older request
+    /// is still in flight; that request's 401 must not delete the new token.
+    private func forgetToken(ifStill token: String?) {
+        guard let token, (try? keychain.read()) == token else { return }
+        try? keychain.delete()
     }
 
     /// Polls the server until the chat is paired or the code expires.
@@ -396,7 +404,7 @@ final class AppState: ObservableObject {
             if isPaired && !outboxNeedsConfirmation && !outbox.isEmpty { await flushOutbox() }
             return isPaired
         } catch let error as RelayError where error.status == 401 {
-            try? keychain.delete()
+            forgetToken(ifStill: client.token)
             isPaired = false
             chatName = nil
             return false
@@ -433,16 +441,18 @@ final class AppState: ObservableObject {
     /// Sends a message to the paired chat through the Relay server.
     func send(_ text: String) async throws {
         guard isPaired else { throw RelayError.notConnected }
+        var usedToken: String?
         do {
             // Run the request in its own task so it always finishes. Callers run inside tasks
             // that get cancelled (a closed menu panel's .task, the batcher's timer when a new
             // alert arrives); a cancelled request could still reach Telegram while Relay
             // counted it as failed and sent it again later.
             let client = try client()
+            usedToken = client.token
             try await Task { try await client.send(text) }.value
         } catch let error as RelayError where error.status == 410 || error.status == 409 || error.status == 401 {
             // Unpaired on the server side (e.g. /stop in Telegram, or the bot was blocked).
-            if error.status == 401 { try? keychain.delete() }
+            if error.status == 401 { forgetToken(ifStill: usedToken) }
             isPaired = false
             chatName = nil
             throw error

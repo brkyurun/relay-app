@@ -9,6 +9,7 @@ struct TelegramSettings: View {
     @State private var botStatus: StatusLine?
     @State private var isVerifying = false
     @State private var isChangingBot = false
+    @State private var showToken = false
     @State private var confirmRemove = false
 
     @State private var linkTask: Task<Void, Never>?
@@ -74,8 +75,26 @@ struct TelegramSettings: View {
                     .buttonStyle(.glass)
 
                     HStack {
-                        SecureField("Paste bot token", text: $tokenInput, prompt: Text("123456789:AA…"))
+                        HStack(spacing: 6) {
+                            Group {
+                                if showToken {
+                                    TextField("Paste bot token", text: $tokenInput, prompt: Text("123456789:AA…"))
+                                } else {
+                                    SecureField("Paste bot token", text: $tokenInput, prompt: Text("123456789:AA…"))
+                                }
+                            }
                             .textFieldStyle(.plain)
+                            .font(showToken ? .body.monospaced() : .body)
+                            Button {
+                                showToken.toggle()
+                            } label: {
+                                Image(systemName: showToken ? "eye.slash" : "eye")
+                                    .foregroundStyle(.secondary)
+                            }
+                            .buttonStyle(.plain)
+                            .help(showToken ? "Hide token" : "Show token")
+                            .accessibilityLabel(showToken ? "Hide token" : "Show token")
+                        }
                             .padding(.horizontal, 12)
                             .padding(.vertical, 8)
                             .glassEffect(.regular, in: .capsule)

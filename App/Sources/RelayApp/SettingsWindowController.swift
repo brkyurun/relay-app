@@ -11,8 +11,12 @@ final class SettingsWindowController {
     func show(state: AppState) {
         if window == nil {
             let hosting = NSHostingController(rootView: SetupView().environmentObject(state))
-            hosting.sizingOptions = [.preferredContentSize]
+            // Use a fixed window size (the setup view scrolls if it grows). Letting the hosting controller drive the
+            // window size (.preferredContentSize) with a full-size content view caused an
+            // endless constraint-update loop and crashed the app.
+            hosting.sizingOptions = []
             let window = NSWindow(contentViewController: hosting)
+            window.setContentSize(NSSize(width: 500, height: 640))
             window.title = "Relay"
             window.styleMask = [.titled, .closable, .fullSizeContentView]
             window.titlebarAppearsTransparent = true

@@ -174,15 +174,36 @@ enum BannerParser {
         return Array(Set(names.filter { !$0.isEmpty }))
     }
 
-    /// The watched app a banner belongs to, if any.
-    static func app(for banner: Banner, in apps: [WatchedApp]) -> WatchedApp? {
-        let haystack = ([banner.summary] + banner.texts).joined(separator: "\n").lowercased()
-        // Prefer an app whose name starts the description ("Microsoft Teams, Ayşe, …").
-        let summary = banner.summary.lowercased()
-        if let app = apps.first(where: { names(for: $0).contains { summary.hasPrefix($0.lowercased()) } }) {
-            return app
+    /// Apps whose banners are never relayed: Relay's own Telegram messages would otherwise
+    /// come back as new alerts ("New Microsoft Outlook message from …").
+    static let ignoredAppNames = ["telegram"]
+
+    /// Wording Relay itself sends to Telegram. A banner containing it is Relay's own
+    /// message shown by some other app, never a real Outlook or Teams alert.
+    static let ownPhrases = ["new microsoft outlook message", "new microsoft teams message",
+                             "microsoft outlook ·", "microsoft teams ·",
+                             "test message from relay", "connected to relay", "relay on your mac",
+                             "relaymacbot", "relaybot"]
+
+    /// The app a banner names as its sender: the first part of its description
+    /// ("Microsoft Teams, Ayşe, …"), or, without a description, its first text.
+    static func appLabel(of banner: Banner) -> String {
+        let summary = banner.summary.trimmingCharacters(in: .whitespaces)
+        if !summary.isEmpty {
+            return summary.components(separatedBy: ",").first?.trimmingCharacters(in: .whitespaces) ?? ""
         }
-        return apps.first { names(for: $0).contains { haystack.contains($0.lowercased()) } }
+        return banner.texts.first ?? ""
+    }
+
+    /// The watched app a banner belongs to, if any. Matches only the banner's app
+    /// identity, never its title or body, so a message that mentions "Microsoft Outlook"
+    /// in another app (like Relay's own Telegram messages) isn't taken for an Outlook alert.
+    static func app(for banner: Banner, in apps: [WatchedApp]) -> WatchedApp? {
+        let label = appLabel(of: banner).lowercased()
+        guard !label.isEmpty, !ignoredAppNames.contains(where: { label.contains($0) }) else { return nil }
+        let everything = ([banner.summary] + banner.texts).joined(separator: "\n").lowercased()
+        guard !ownPhrases.contains(where: { everything.contains($0) }) else { return nil }
+        return apps.first { names(for: $0).contains { $0.lowercased() == label } }
     }
 
     /// Banner texts are usually [app name?, title (sender), subtitle?, body].

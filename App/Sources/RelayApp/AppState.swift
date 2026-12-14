@@ -210,6 +210,10 @@ final class AppState: ObservableObject {
 
     private func handle(_ banner: Banner) {
         let app = BannerParser.app(for: banner, in: watchedApps)
+        if app == nil {
+            // The banner's app label only (an app name, never message text), to check matching.
+            Self.log.notice("Banner not relayed, app label: \(BannerParser.appLabel(of: banner), privacy: .public)")
+        }
         let alert = app.map { BannerParser.alert(from: banner, app: $0) }
         let relayed = app.map { shouldRelay(bundleID: $0.bundleID) } ?? false
         recentBanners.insert(

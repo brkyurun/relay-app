@@ -48,7 +48,10 @@ final class AppState: ObservableObject {
     /// Master switch. When false, the app must not read or queue notifications.
     /// Capture code should use `shouldRelay()` rather than this alone, so active hours apply.
     @Published var isEnabled: Bool {
-        didSet { defaults.set(isEnabled, forKey: Keys.isEnabled) }
+        didSet {
+            defaults.set(isEnabled, forKey: Keys.isEnabled)
+            updateCapture()
+        }
     }
 
     /// Light, dark or follow the system. Applied app-wide through NSApp.appearance.
@@ -131,6 +134,91 @@ final class AppState: ObservableObject {
         theme.apply()
         Self.removeLegacyBotToken()
         migrateLegacyOutbox()
+        setUpCapture()
+    }
+
+    // MARK: Notification capture
+
+    private let capture = NotificationCapture()
+    private let batcher = AlertBatcher()
+    private var permissionTimer: Timer?
+
+    /// Whether Relay may read notification banners (Privacy & Security › Accessibility).
+    @Published private(set) var hasAccessibility = NotificationCapture.hasPermission
+    /// Alerts caught and waiting for the batch interval to pass.
+    @Published private(set) var batchedCount = 0
+    /// The last few banners seen while on, newest first, to check what Relay picks up.
+    @Published private(set) var recentBanners: [RecentBanner] = []
+
+    struct RecentBanner: Identifiable {
+        let id = UUID()
+        let date: Date
+        let appName: String?   // nil when it isn't from a watched app
+        let relayed: Bool
+        let sender: String?
+    }
+
+    private func setUpCapture() {
+        capture.onBanner = { [weak self] banner in self?.handle(banner) }
+        batcher.delay = { [weak self] in TimeInterval(self?.batchDelay ?? 30) }
+        batcher.cap = { [weak self] in max(120, TimeInterval(self?.batchDelay ?? 30) * 2) }
+        batcher.send = { [weak self] alerts in
+            guard let self else { return }
+            batchedCount = 0
+            await relay(alerts)
+        }
+        updateCapture()
+    }
+
+    /// Reads banners only while relaying is on and Accessibility is allowed.
+    private func updateCapture() {
+        hasAccessibility = NotificationCapture.hasPermission
+        if isEnabled && hasAccessibility {
+            capture.start()
+        } else {
+            capture.stop()
+        }
+        if !isEnabled {
+            batcher.discard()
+            batchedCount = 0
+        }
+        watchPermissionIfNeeded()
+    }
+
+    /// While relaying is on without Accessibility, check every 2 seconds so capture
+    /// starts as soon as the user allows it in System Settings.
+    private func watchPermissionIfNeeded() {
+        let waiting = isEnabled && !hasAccessibility
+        if waiting, permissionTimer == nil {
+            permissionTimer = Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { [weak self] _ in
+                MainActor.assumeIsolated {
+                    guard let self, NotificationCapture.hasPermission else { return }
+                    self.updateCapture()
+                }
+            }
+        } else if !waiting {
+            permissionTimer?.invalidate()
+            permissionTimer = nil
+        }
+    }
+
+    func requestAccessibility() {
+        NotificationCapture.requestPermission()
+        updateCapture()
+    }
+
+    private func handle(_ banner: Banner) {
+        let app = BannerParser.app(for: banner, in: watchedApps)
+        let alert = app.map { BannerParser.alert(from: banner, app: $0) }
+        let relayed = app.map { shouldRelay(bundleID: $0.bundleID) } ?? false
+        recentBanners.insert(
+            RecentBanner(date: .now, appName: app?.name, relayed: relayed, sender: alert?.sender),
+            at: 0
+        )
+        if recentBanners.count > 10 { recentBanners.removeLast(recentBanners.count - 10) }
+        guard relayed, let alert else { return }
+        batcher.add(alert)
+        batchedCount = batcher.count
     }
 
     /// Earlier builds kept the outbox in plain text in UserDefaults: move it into the

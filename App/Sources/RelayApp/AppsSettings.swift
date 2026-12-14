@@ -38,6 +38,64 @@ struct AppsSettings: View {
                 .font(.caption)
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
+
+            GlassCard {
+                VStack(alignment: .leading, spacing: 8) {
+                    HStack {
+                        Label(
+                            state.hasAccessibility ? "Accessibility allowed" : "Accessibility not allowed",
+                            systemImage: state.hasAccessibility ? "checkmark.shield.fill" : "exclamationmark.shield.fill"
+                        )
+                        .font(.headline)
+                        .foregroundStyle(state.hasAccessibility ? .green : .orange)
+                        Spacer()
+                        if !state.hasAccessibility {
+                            Button("Allow…") { state.requestAccessibility() }
+                                .buttonStyle(.glassProminent)
+                                .tint(.orange)
+                        }
+                    }
+                    Text(state.hasAccessibility
+                         ? "Relay reads banners only while it's on and inside your active hours."
+                         : "Relay reads notification banners through Accessibility. Click Allow, then switch Relay on in System Settings › Privacy & Security › Accessibility.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+
+            GlassCard {
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("Recently seen").font(.headline)
+                    if state.recentBanners.isEmpty {
+                        Text(state.isEnabled
+                             ? "No notifications yet. New banners show up here, so you can check Relay picks them up."
+                             : "Turn Relay on to start reading notifications.")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    ForEach(state.recentBanners) { item in
+                        HStack(spacing: 8) {
+                            Image(systemName: item.relayed ? "paperplane.fill" : "minus.circle")
+                                .foregroundStyle(item.relayed ? Theme.telegram : .secondary)
+                                .frame(width: 18)
+                            Text(item.appName ?? "Other app")
+                                .font(.callout.weight(.medium))
+                            if let sender = item.sender {
+                                Text(sender).font(.callout).foregroundStyle(.secondary).lineLimit(1)
+                            }
+                            Spacer()
+                            Text(item.relayed ? "relayed" : (item.appName == nil ? "not watched" : "skipped"))
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                            Text(item.date, style: .time)
+                                .font(.caption.monospacedDigit())
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                }
+            }
         }
         .animation(.smooth, value: state.watchedApps)
     }

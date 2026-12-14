@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Builds Relay.app into App/build/. Usage: scripts/build-app.sh [debug|release]
-# Signs with $SIGN_IDENTITY, else a "Relay Dev" identity if one exists (see
-# scripts/make-dev-cert.sh), else ad hoc.
+# Signs with $SIGN_IDENTITY, else an "Apple Development" identity, else a "Relay Dev"
+# identity (see scripts/make-dev-cert.sh), else ad hoc.
 # Every build uses the hardened runtime, which blocks code injection (DYLD_* variables,
 # unsigned libraries) into an app that holds Accessibility access.
 # To distribute, set SIGN_IDENTITY to a "Developer ID Application: ..." identity and
@@ -27,9 +27,19 @@ cp "$APP_DIR/Support/AppIcon.icns" "$OUT/Contents/Resources/AppIcon.icns"
 # approvals across rebuilds: $SIGN_IDENTITY, else a "Relay Dev" identity in the login
 # keychain (scripts/make-dev-cert.sh creates one), else ad hoc, after which macOS asks
 # again on every build.
+# An Apple Development identity (free with any Apple ID in Xcode › Settings › Accounts)
+# is best: it has a team ID, which the Keychain uses to recognise Relay across builds.
+# The self-signed "Relay Dev" keeps Accessibility but not Keychain approvals, because
+# without a team ID the Keychain falls back to each build's hash.
 IDENTITY="${SIGN_IDENTITY:-}"
-if [[ -z "$IDENTITY" ]] && security find-identity -v -p codesigning | grep -q '"Relay Dev"'; then
-  IDENTITY="Relay Dev"
+if [[ -z "$IDENTITY" ]]; then
+  IDENTITIES="$(security find-identity -v -p codesigning)"
+  APPLE_DEV="$(sed -n 's/.*"\(Apple Development: [^"]*\)".*/\1/p' <<<"$IDENTITIES" | head -1)"
+  if [[ -n "$APPLE_DEV" ]]; then
+    IDENTITY="$APPLE_DEV"
+  elif grep -q '"Relay Dev"' <<<"$IDENTITIES"; then
+    IDENTITY="Relay Dev"
+  fi
 fi
 SIGN_ARGS=(--force --options runtime --sign "${IDENTITY:--}")
 # Secure timestamps come from Apple and only work with Apple-issued identities.

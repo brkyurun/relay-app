@@ -16,7 +16,7 @@ final class SettingsWindowController {
             // endless constraint-update loop and crashed the app.
             hosting.sizingOptions = []
             let window = NSWindow(contentViewController: hosting)
-            window.setContentSize(NSSize(width: 500, height: 640))
+            window.setContentSize(NSSize(width: 500, height: 720))
             window.title = "Relay"
             window.styleMask = [.titled, .closable, .fullSizeContentView]
             window.titlebarAppearsTransparent = true

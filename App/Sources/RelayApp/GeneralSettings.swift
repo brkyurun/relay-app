@@ -33,6 +33,7 @@ struct GeneralSettings: View {
                                 .font(.caption)
                                 .foregroundStyle(.secondary)
                         }
+                        .frame(maxWidth: .infinity, alignment: .leading)
                     }
                     .toggleStyle(.switch)
                     if let loginError { StatusLine(kind: .failure, text: loginError) }
@@ -73,6 +74,7 @@ struct GeneralSettings: View {
                                 .font(.caption)
                                 .foregroundStyle(.secondary)
                         }
+                        .frame(maxWidth: .infinity, alignment: .leading)
                     }
                     .toggleStyle(.switch)
 

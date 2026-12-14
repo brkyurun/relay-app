@@ -28,7 +28,9 @@ struct TelegramSettings: View {
             }
             if let status { status }
             if !state.outbox.isEmpty && !state.outboxNeedsConfirmation {
-                StatusLine(kind: .info, text: "\(state.outbox.count) alert\(state.outbox.count == 1 ? "" : "s") waiting. They'll be sent once Telegram is connected.")
+                StatusLine(kind: .info, text: state.isPaired
+                    ? "\(state.outbox.count) alert\(state.outbox.count == 1 ? "" : "s") waiting to send. Relay retries with the next alert or when you open its menu."
+                    : "\(state.outbox.count) alert\(state.outbox.count == 1 ? "" : "s") waiting. They'll be sent once Telegram is connected.")
             }
             Text("Alerts go through the Relay server to Telegram. The server forwards them and doesn't store them. You can also send /stop to the bot in Telegram at any time.")
                 .font(.caption)

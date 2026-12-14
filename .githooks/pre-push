@@ -1,0 +1,28 @@
+#!/usr/bin/env bash
+# Refuses to push commits whose author or committer email is a personal address.
+# This repo is public, and every commit's email is visible on GitHub.
+# Enable once per clone:  git config core.hooksPath .githooks
+# Use your GitHub noreply address:
+#   git config user.email "<id>+<login>@users.noreply.github.com"
+set -euo pipefail
+
+allowed='(@users\.noreply\.github\.com|^noreply@anthropic\.com|^noreply@github\.com)$'
+zero=0000000000000000000000000000000000000000
+
+while read -r _ local_sha _ remote_sha; do
+  [[ "$local_sha" == "$zero" ]] && continue # deleting a branch
+  if [[ "$remote_sha" == "$zero" ]]; then
+    range="$local_sha --not --remotes"
+  else
+    range="$remote_sha..$local_sha"
+  fi
+  # shellcheck disable=SC2086
+  bad="$(git log --format='%h %ae %ce' $range | awk -v re="$allowed" '$2 !~ re || $3 !~ re')"
+  if [[ -n "$bad" ]]; then
+    echo "pre-push: these commits use a personal email, which GitHub would show publicly:" >&2
+    echo "$bad" | awk '{print "  " $1}' >&2
+    echo "Set git config user.email to your GitHub noreply address, then fix them with" >&2
+    echo "  git rebase -r <base> --exec 'git commit --amend --no-edit --reset-author'" >&2
+    exit 1
+  fi
+done

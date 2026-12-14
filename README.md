@@ -63,3 +63,13 @@ App/
 scripts/build-app.sh               builds and signs Relay.app
 scripts/make-icon.py               redraws App/Support/AppIcon.png and .icns (needs Pillow)
 ```
+
+## Contributing
+
+This repo is public, so every commit's email shows on GitHub. Commit with your GitHub noreply address and turn on the push check once per clone:
+
+```sh
+git config user.email "<id>+<login>@users.noreply.github.com"
+git config core.hooksPath .githooks   # refuses pushes of commits with a personal email
+```
+

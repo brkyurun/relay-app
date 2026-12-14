@@ -23,7 +23,7 @@ struct MenuPanel: View {
         .padding(14)
         .frame(width: 330)
         .background(GlassBackdrop())
-        .task { try? await state.refreshStatus() }
+        .task { _ = try? await state.refreshStatus() }
         .animation(.smooth, value: state.isEnabled)
         .animation(.smooth, value: testResult?.text)
     }

@@ -34,7 +34,7 @@ struct TelegramSettings: View {
         }
         .animation(.smooth, value: state.isPaired)
         .animation(.smooth, value: pairing?.code)
-        .task { try? await state.refreshStatus() }
+        .task { _ = try? await state.refreshStatus() }
         .onDisappear { stopPairing() }
         .confirmationDialog("Disconnect Telegram?", isPresented: $confirmDisconnect) {
             Button("Disconnect", role: .destructive) { Task { await disconnect() } }

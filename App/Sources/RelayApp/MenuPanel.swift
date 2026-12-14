@@ -57,6 +57,7 @@ struct MenuPanel: View {
                          : "Turn Relay on when you step away from your Mac.")
                         .font(.caption)
                         .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
             }
         }
@@ -88,6 +89,7 @@ struct MenuPanel: View {
                         Text("Connect a bot so Relay can message you.")
                             .font(.caption)
                             .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
                     }
                     Spacer()
                     Button("Set Up") { openSetup() }

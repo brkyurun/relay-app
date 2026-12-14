@@ -121,6 +121,7 @@ struct SetupView: View {
                 HStack(spacing: 10) {
                     ProgressView().controlSize(.small)
                     Text("Waiting for you to press **Start** in Telegram…")
+                        .fixedSize(horizontal: false, vertical: true)
                     Spacer()
                     Button("Cancel") { stopLinking() }
                         .buttonStyle(.glass)

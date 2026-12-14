@@ -96,6 +96,13 @@ struct RelayClient {
         _ = try await request("POST", "v1/send", body: ["text": text])
     }
 
+    private struct Rotated: Decodable { let token: String }
+
+    /// Asks for a new device token. The current one keeps working until the new one is used.
+    func rotateToken() async throws -> String {
+        try decode(Rotated.self, try await request("POST", "v1/devices/me/rotate").0).token
+    }
+
     func deleteDevice() async throws {
         _ = try await request("DELETE", "v1/devices/me")
     }

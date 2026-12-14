@@ -22,14 +22,22 @@ struct KeychainStore {
         ]
     }
 
+    /// Readable once the Mac has been unlocked after boot (Relay runs in the background),
+    /// and never synced or migrated to another Mac.
+    private static let accessibility = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
+
     func save(_ value: String) throws {
         let data = Data(value.utf8)
-        let update: [String: Any] = [kSecValueData as String: data]
+        // Also moves items saved by earlier builds to this-device-only.
+        let update: [String: Any] = [
+            kSecValueData as String: data,
+            kSecAttrAccessible as String: Self.accessibility,
+        ]
         var status = SecItemUpdate(baseQuery as CFDictionary, update as CFDictionary)
         if status == errSecItemNotFound {
             var add = baseQuery
             add[kSecValueData as String] = data
-            add[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlock
+            add[kSecAttrAccessible as String] = Self.accessibility
             status = SecItemAdd(add as CFDictionary, nil)
         }
         guard status == errSecSuccess else { throw Failure(status: status) }

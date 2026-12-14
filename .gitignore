@@ -1,0 +1,34 @@
+# macOS
+.DS_Store
+._*
+
+# Swift / Xcode build output and user data
+.build/
+.swiftpm/
+build/
+DerivedData/
+xcuserdata/
+*.xcuserstate
+*.xcscmblueprint
+
+# Python (scripts/make-icon.py)
+__pycache__/
+*.pyc
+
+# Secrets, signing and notarization credentials
+.env
+.env.*
+*.p8
+*.p12
+*.cer
+*.certSigningRequest
+*.mobileprovision
+*.provisionprofile
+*.keychain
+*.keychain-db
+AuthKey_*.p8
+notarytool*.json
+
+# Packaged builds
+*.zip
+*.dmg

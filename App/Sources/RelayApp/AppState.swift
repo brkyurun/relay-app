@@ -27,9 +27,13 @@ final class AppState: ObservableObject {
         static let batchDelay = "batchDelaySeconds"
         static let watchedApps = "watchedApps"
         static let activeHoursEnabled = "activeHoursEnabled"
+        static let includePreviews = "includeMessagePreviews"
+        static let outboxNeedsConfirmation = "outboxNeedsConfirmation"
+        static let tokenRotatedAt = "deviceTokenRotatedAt"
         static let activeStart = "activeHoursStartMinutes"
         static let activeEnd = "activeHoursEndMinutes"
-        static let outbox = "outbox"
+        /// Plain-text outbox from earlier builds; migrated into `OutboxStore` and removed.
+        static let legacyOutbox = "outbox"
     }
 
     static let batchDelayRange = 10...300
@@ -37,6 +41,7 @@ final class AppState: ObservableObject {
     private let defaults = UserDefaults.standard
     /// This Mac's device token for the Relay server.
     private let keychain = KeychainStore(service: "com.brkyurun.relay", account: "relay-device-token")
+    private let outboxStore = OutboxStore()
 
     // MARK: Published settings
 
@@ -63,6 +68,13 @@ final class AppState: ObservableObject {
         didSet { defaults.set(try? JSONEncoder().encode(watchedApps), forKey: Keys.watchedApps) }
     }
 
+    /// Whether alerts include the message text. Off by default: Telegram bot chats are
+    /// not end-to-end encrypted, so previews would be readable on Telegram's servers.
+    /// When off, alerts name only the app and the sender.
+    @Published var includePreviews: Bool {
+        didSet { defaults.set(includePreviews, forKey: Keys.includePreviews) }
+    }
+
     /// When on, Relay only works between `activeStart` and `activeEnd` (minutes after midnight).
     /// A window that ends before it starts runs overnight.
     @Published var activeHoursEnabled: Bool {
@@ -83,10 +95,18 @@ final class AppState: ObservableObject {
         didSet { defaults.set(chatName, forKey: Keys.chatName) }
     }
 
-    /// Alerts that couldn't be sent yet (no bot, or Telegram unreachable).
-    /// They are kept across restarts and sent once a bot is connected again.
-    @Published private(set) var outbox: [String] {
-        didSet { defaults.set(outbox, forKey: Keys.outbox) }
+    /// Alerts that couldn't be sent yet (not connected, or Telegram unreachable).
+    /// Kept encrypted across restarts, capped and expired by `OutboxStore`, and sent
+    /// once Telegram is connected again.
+    @Published private(set) var outbox: [QueuedAlert] {
+        didSet { outboxStore.save(outbox) }
+    }
+
+    /// Set when Telegram gets connected while alerts are queued. Those alerts are held
+    /// until the user confirms the connected chat is theirs, so a link that someone
+    /// else opened never receives them.
+    @Published private(set) var outboxNeedsConfirmation: Bool {
+        didSet { defaults.set(outboxNeedsConfirmation, forKey: Keys.outboxNeedsConfirmation) }
     }
 
     init() {
@@ -103,11 +123,23 @@ final class AppState: ObservableObject {
             watchedApps = WatchedApp.defaults
         }
         activeHoursEnabled = defaults.bool(forKey: Keys.activeHoursEnabled)
+        includePreviews = defaults.bool(forKey: Keys.includePreviews)
         activeStart = defaults.object(forKey: Keys.activeStart) as? Int ?? 9 * 60
         activeEnd = defaults.object(forKey: Keys.activeEnd) as? Int ?? 18 * 60
-        outbox = defaults.stringArray(forKey: Keys.outbox) ?? []
+        outbox = outboxStore.load()
+        outboxNeedsConfirmation = defaults.bool(forKey: Keys.outboxNeedsConfirmation)
         theme.apply()
         Self.removeLegacyBotToken()
+        migrateLegacyOutbox()
+    }
+
+    /// Earlier builds kept the outbox in plain text in UserDefaults: move it into the
+    /// encrypted store, then delete the plain-text copy.
+    private func migrateLegacyOutbox() {
+        guard let legacy = defaults.stringArray(forKey: Keys.legacyOutbox) else { return }
+        outbox = OutboxStore.pruned(outbox + legacy.map { QueuedAlert(text: $0, queuedAt: .now) })
+        outboxStore.save(outbox) // didSet doesn't run inside init.
+        defaults.removeObject(forKey: Keys.legacyOutbox)
     }
 
     /// Whether alerts can be sent: this Mac is paired with a Telegram chat.
@@ -195,6 +227,7 @@ final class AppState: ObservableObject {
         let pairing = try await client.createDevice()
         guard let token = pairing.token else { throw RelayError.invalidResponse }
         try keychain.save(token)
+        defaults.set(Date.now, forKey: Keys.tokenRotatedAt)
         return pairing
     }
 
@@ -208,6 +241,25 @@ final class AppState: ObservableObject {
         return false
     }
 
+    /// How often the device token is replaced.
+    static let tokenRotationInterval: TimeInterval = 30 * 24 * 60 * 60
+
+    /// Replaces the device token if it's older than `tokenRotationInterval`. The new token
+    /// is saved before it's ever used, and the server keeps the old one valid until then,
+    /// so a failure at any step leaves a working token.
+    private func rotateTokenIfDue(_ client: RelayClient) async {
+        let last = defaults.object(forKey: Keys.tokenRotatedAt) as? Date
+        guard let last else {
+            defaults.set(Date.now, forKey: Keys.tokenRotatedAt) // Start the clock on first run.
+            return
+        }
+        guard Date.now.timeIntervalSince(last) > Self.tokenRotationInterval,
+              let token = try? await client.rotateToken(),
+              (try? keychain.save(token)) != nil
+        else { return }
+        defaults.set(Date.now, forKey: Keys.tokenRotatedAt)
+    }
+
     /// Asks the server whether this Mac is paired; flushes queued alerts once it is.
     @discardableResult
     func refreshStatus() async throws -> Bool {
@@ -218,10 +270,11 @@ final class AppState: ObservableObject {
         }
         do {
             let status = try await client.status()
+            await rotateTokenIfDue(client)
             let wasPaired = isPaired
             isPaired = status.paired
             chatName = status.chatName
-            if isPaired && !wasPaired { await flushOutbox() }
+            if isPaired && !wasPaired && !outbox.isEmpty { outboxNeedsConfirmation = true }
             return isPaired
         } catch let error as RelayError where error.status == 401 {
             try? keychain.delete()
@@ -232,8 +285,9 @@ final class AppState: ObservableObject {
     }
 
     /// Says goodbye in the chat, unregisters this Mac and turns relaying off.
-    /// Queued alerts are kept and sent once Telegram is connected again.
-    func disconnect() async throws {
+    /// Queued alerts are kept and sent once Telegram is connected again, unless
+    /// `discardQueued` is set.
+    func disconnect(discardQueued: Bool = false) async throws {
         if let client = try? client(), client.token != nil {
             do {
                 try await client.deleteDevice()
@@ -245,6 +299,14 @@ final class AppState: ObservableObject {
         isPaired = false
         chatName = nil
         isEnabled = false
+        if discardQueued { discardOutbox() }
+    }
+
+    /// Deletes every queued alert along with the key that encrypted them.
+    func discardOutbox() {
+        outbox = []
+        outboxNeedsConfirmation = false
+        outboxStore.clear()
     }
 
     // MARK: Sending
@@ -263,25 +325,46 @@ final class AppState: ObservableObject {
         }
     }
 
-    /// Entry point for captured alerts: sends now, or queues if that isn't possible.
+    /// Entry point for notification capture: formats a batch of alerts as one message,
+    /// leaving out message text unless previews are on, then relays it.
+    func relay(_ alerts: [CapturedAlert]) async {
+        guard !alerts.isEmpty else { return }
+        await relay(CapturedAlert.message(for: alerts, includePreviews: includePreviews))
+    }
+
+    /// Sends a formatted message now, or queues it if that isn't possible.
     func relay(_ text: String) async {
         guard isConfigured, outbox.isEmpty else {
-            outbox.append(text)
+            enqueue(text)
             if isConfigured { await flushOutbox() }
             return
         }
         do {
             try await send(text)
         } catch {
-            outbox.append(text)
+            enqueue(text)
         }
     }
 
-    /// Sends queued alerts in order, stopping at the first failure.
+    private func enqueue(_ text: String) {
+        outbox = OutboxStore.pruned(outbox + [QueuedAlert(text: text, queuedAt: .now)])
+    }
+
+    /// The user checked the connected chat: send what was queued before connecting.
+    func confirmOutbox() async {
+        outboxNeedsConfirmation = false
+        await flushOutbox()
+    }
+
+    /// Sends queued alerts in order, stopping at the first failure. Does nothing while
+    /// queued alerts wait for the user to confirm a newly connected chat.
     func flushOutbox() async {
+        outbox = OutboxStore.pruned(outbox)
+        if outbox.isEmpty { outboxNeedsConfirmation = false }
+        guard !outboxNeedsConfirmation else { return }
         while isConfigured, let next = outbox.first {
             do {
-                try await send(next)
+                try await send(next.text)
                 outbox.removeFirst()
                 // The server allows one message per second per Mac.
                 if !outbox.isEmpty { try? await Task.sleep(for: .seconds(1.1)) }

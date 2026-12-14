@@ -23,8 +23,11 @@ struct TelegramSettings: View {
                     connectCard
                 }
             }
+            if state.isPaired && state.outboxNeedsConfirmation {
+                GlassCard(tint: Color.orange.opacity(0.16)) { confirmQueuedCard }
+            }
             if let status { status }
-            if !state.outbox.isEmpty {
+            if !state.outbox.isEmpty && !state.outboxNeedsConfirmation {
                 StatusLine(kind: .info, text: "\(state.outbox.count) alert\(state.outbox.count == 1 ? "" : "s") waiting. They'll be sent once Telegram is connected.")
             }
             Text("Alerts go through the Relay server to Telegram. The server forwards them and doesn't store them. You can also send /stop to the bot in Telegram at any time.")
@@ -38,8 +41,13 @@ struct TelegramSettings: View {
         .onDisappear { stopPairing() }
         .confirmationDialog("Disconnect Telegram?", isPresented: $confirmDisconnect) {
             Button("Disconnect", role: .destructive) { Task { await disconnect() } }
+            if !state.outbox.isEmpty {
+                Button("Disconnect and Delete Queued Alerts", role: .destructive) {
+                    Task { await disconnect(discardQueued: true) }
+                }
+            }
         } message: {
-            Text("Relay will say goodbye in your chat, stop sending alerts to it and turn relaying off. Queued alerts are kept until you connect again.")
+            Text("Relay will say goodbye in your chat, stop sending alerts to it and turn relaying off. Queued alerts are kept, encrypted, for up to 24 hours until you connect again.")
         }
     }
 
@@ -67,19 +75,18 @@ struct TelegramSettings: View {
         VStack(alignment: .leading, spacing: 12) {
             HStack(spacing: 10) {
                 ProgressView().controlSize(.small)
-                Text("Waiting for you to press **Start** with @\(pairing.botUsername)…")
+                Text("In Telegram, press **Start**, check the code matches, then tap **Connect**.")
                     .fixedSize(horizontal: false, vertical: true)
             }
+            Text(pairing.code)
+                .font(.title2.monospaced().bold())
+                .textSelection(.enabled)
+                .accessibilityLabel("Pairing code \(pairing.code.map(String.init).joined(separator: " "))")
             HStack {
                 Button("Open Telegram Again") { NSWorkspace.shared.open(pairing.link) }
                     .buttonStyle(.glass)
                 Button("Cancel") { stopPairing() }
                     .buttonStyle(.glass)
-                Spacer()
-                Text("Code \(pairing.code)")
-                    .font(.caption.monospaced())
-                    .foregroundStyle(.secondary)
-                    .textSelection(.enabled)
             }
             Text("Telegram not opening? Send \"/start \(pairing.code)\" to @\(pairing.botUsername).")
                 .font(.caption)
@@ -109,6 +116,25 @@ struct TelegramSettings: View {
                     .buttonStyle(.glass)
                     .tint(.red)
                     .disabled(isWorking)
+            }
+        }
+    }
+
+    private var confirmQueuedCard: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Label("Send \(state.outbox.count) queued alert\(state.outbox.count == 1 ? "" : "s") to \(state.chatName ?? "this chat")?", systemImage: "tray.full")
+                .font(.headline)
+            Text("They were queued while Relay wasn't connected. Only send them if \(state.chatName ?? "this chat") is your own Telegram account. If it isn't, disconnect.")
+                .font(.callout)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+            HStack {
+                Button("Send") { Task { await state.confirmOutbox() } }
+                    .buttonStyle(.glassProminent)
+                    .tint(Theme.accent)
+                Button("Delete Them", role: .destructive) { state.discardOutbox() }
+                    .buttonStyle(.glass)
+                    .tint(.red)
             }
         }
     }
@@ -150,11 +176,11 @@ struct TelegramSettings: View {
         pairing = nil
     }
 
-    private func disconnect() async {
+    private func disconnect(discardQueued: Bool = false) async {
         isWorking = true
         defer { isWorking = false }
         do {
-            try await state.disconnect()
+            try await state.disconnect(discardQueued: discardQueued)
             status = StatusLine(kind: .success, text: "Disconnected. Relaying is off.")
         } catch {
             status = StatusLine(kind: .failure, text: error.localizedDescription)

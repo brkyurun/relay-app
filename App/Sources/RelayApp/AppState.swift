@@ -10,6 +10,7 @@ final class AppState: ObservableObject {
         static let chatName = "telegramChatName"
         static let botUsername = "telegramBotUsername"
         static let botName = "telegramBotName"
+        static let theme = "theme"
     }
 
     private let defaults = UserDefaults.standard
@@ -19,6 +20,14 @@ final class AppState: ObservableObject {
     /// Capture code should check this (or observe `$isEnabled`) before doing any work.
     @Published var isEnabled: Bool {
         didSet { defaults.set(isEnabled, forKey: Keys.isEnabled) }
+    }
+
+    /// Light, dark or follow the system. Applied app-wide through NSApp.appearance.
+    @Published var theme: AppTheme {
+        didSet {
+            defaults.set(theme.rawValue, forKey: Keys.theme)
+            theme.apply()
+        }
     }
 
     @Published private(set) var hasBotToken: Bool
@@ -34,6 +43,8 @@ final class AppState: ObservableObject {
         botUsername = defaults.string(forKey: Keys.botUsername)
         botName = defaults.string(forKey: Keys.botName)
         hasBotToken = (try? keychain.read())?.isEmpty == false
+        theme = AppTheme(rawValue: defaults.string(forKey: Keys.theme) ?? "") ?? .system
+        theme.apply()
     }
 
     var isBotConnected: Bool { hasBotToken && botUsername != nil }
@@ -48,6 +59,8 @@ final class AppState: ObservableObject {
         let bot = try await TelegramClient(token: token).getMe()
         try keychain.save(token)
         hasBotToken = true
+        // A different bot can't message the old chat until you press Start with it.
+        if bot.username != botUsername { setChat(id: nil, name: nil) }
         setBot(username: bot.username, name: bot.first_name)
     }
 

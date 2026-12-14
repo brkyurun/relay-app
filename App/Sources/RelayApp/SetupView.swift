@@ -1,12 +1,15 @@
 import SwiftUI
 
-/// Guided Telegram setup: connect a bot, link your chat, send a test.
+/// Settings: appearance, plus the guided Telegram setup (connect a bot,
+/// link your chat, send a test) and bot management (change or remove).
 struct SetupView: View {
     @EnvironmentObject private var state: AppState
 
     @State private var tokenInput = ""
     @State private var botStatus: StatusLine?
     @State private var isVerifying = false
+    @State private var isChangingBot = false
+    @State private var confirmRemove = false
 
     @State private var linkTask: Task<Void, Never>?
     @State private var chatStatus: StatusLine?
@@ -21,6 +24,8 @@ struct SetupView: View {
             GlassEffectContainer(spacing: 14) {
                 VStack(alignment: .leading, spacing: 14) {
                     header
+                    appearanceSection
+                    sectionTitle("Telegram")
                     botStep
                     chatStep
                     testStep
@@ -36,7 +41,13 @@ struct SetupView: View {
         .animation(.smooth, value: state.isBotConnected)
         .animation(.smooth, value: state.isConfigured)
         .animation(.smooth, value: linkTask == nil)
+        .animation(.smooth, value: isChangingBot)
         .onDisappear { stopLinking() }
+        .confirmationDialog("Remove your Telegram bot?", isPresented: $confirmRemove) {
+            Button("Remove Bot", role: .destructive) { removeBot() }
+        } message: {
+            Text("Relay will delete the bot token from Keychain and forget your linked chat. The bot itself stays in Telegram; delete it with @BotFather if you no longer need it.")
+        }
     }
 
     // MARK: Header
@@ -47,7 +58,7 @@ struct SetupView: View {
                 .resizable()
                 .frame(width: 56, height: 56)
             VStack(alignment: .leading, spacing: 4) {
-                Text("Connect Telegram").font(.title2.bold())
+                Text("Relay Settings").font(.title2.bold())
                 Text("Relay messages you through your own private Telegram bot. Only you can talk to it, and it only sends to the chat you link here.")
                     .font(.callout)
                     .foregroundStyle(.secondary)
@@ -57,11 +68,33 @@ struct SetupView: View {
         .padding(.bottom, 4)
     }
 
+    private func sectionTitle(_ title: String) -> some View {
+        Text(title)
+            .font(.subheadline.weight(.semibold))
+            .foregroundStyle(.secondary)
+            .padding(.top, 4)
+            .padding(.leading, 4)
+    }
+
+    // MARK: Appearance
+
+    private var appearanceSection: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            sectionTitle("Appearance")
+            GlassCard {
+                VStack(alignment: .leading, spacing: 10) {
+                    Text("Theme").font(.headline)
+                    ThemePicker(selection: $state.theme)
+                }
+            }
+        }
+    }
+
     // MARK: Step 1 – Bot
 
     private var botStep: some View {
-        StepCard(number: 1, title: "Create your bot", isDone: state.isBotConnected) {
-            if state.isBotConnected {
+        StepCard(number: 1, title: isChangingBot ? "Change your bot" : "Create your bot", isDone: state.isBotConnected && !isChangingBot) {
+            if state.isBotConnected && !isChangingBot {
                 HStack {
                     VStack(alignment: .leading, spacing: 2) {
                         Text(state.botName ?? "Your bot").font(.headline)
@@ -70,8 +103,15 @@ struct SetupView: View {
                         }
                     }
                     Spacer()
-                    Button("Disconnect", role: .destructive) { disconnect() }
+                    Button("Change Bot") {
+                        stopLinking()
+                        botStatus = nil
+                        isChangingBot = true
+                    }
+                    .buttonStyle(.glass)
+                    Button("Remove Bot", role: .destructive) { confirmRemove = true }
                         .buttonStyle(.glass)
+                        .tint(.red)
                 }
             } else {
                 VStack(alignment: .leading, spacing: 10) {
@@ -89,6 +129,14 @@ struct SetupView: View {
                             .padding(.vertical, 8)
                             .glassEffect(.regular, in: .capsule)
                             .onSubmit { Task { await verifyBot() } }
+                        if isChangingBot {
+                            Button("Cancel") {
+                                isChangingBot = false
+                                tokenInput = ""
+                                botStatus = nil
+                            }
+                            .buttonStyle(.glass)
+                        }
                         Button(isVerifying ? "Checking…" : "Connect") { Task { await verifyBot() } }
                             .buttonStyle(.glassProminent)
                             .tint(Theme.accent)
@@ -189,15 +237,17 @@ struct SetupView: View {
             try await state.connectBot(token: tokenInput)
             tokenInput = ""
             botStatus = nil
+            isChangingBot = false
         } catch {
             botStatus = StatusLine(kind: .failure, text: error.localizedDescription)
         }
     }
 
-    private func disconnect() {
+    private func removeBot() {
         stopLinking()
         do {
             try state.disconnectBot()
+            isChangingBot = false
             testStatus = nil
             chatStatus = nil
         } catch {

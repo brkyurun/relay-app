@@ -13,7 +13,9 @@ struct MenuPanel: View {
                 relayCard
                 telegramCard
                 if !state.outbox.isEmpty {
-                    StatusLine(kind: .info, text: "\(state.outbox.count) alert\(state.outbox.count == 1 ? "" : "s") waiting to send")
+                    StatusLine(kind: .info, text: state.outboxNeedsConfirmation
+                        ? "\(state.outbox.count) queued alert\(state.outbox.count == 1 ? "" : "s") need your OK in Settings"
+                        : "\(state.outbox.count) alert\(state.outbox.count == 1 ? "" : "s") waiting to send")
                         .frame(maxWidth: .infinity, alignment: .leading)
                 }
                 if let testResult { testResult.frame(maxWidth: .infinity, alignment: .leading) }

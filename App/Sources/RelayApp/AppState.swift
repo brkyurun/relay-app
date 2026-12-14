@@ -28,6 +28,7 @@ final class AppState: ObservableObject {
         static let watchedApps = "watchedApps"
         static let activeHoursEnabled = "activeHoursEnabled"
         static let includePreviews = "includeMessagePreviews"
+        static let outboxNeedsConfirmation = "outboxNeedsConfirmation"
         static let activeStart = "activeHoursStartMinutes"
         static let activeEnd = "activeHoursEndMinutes"
         /// Plain-text outbox from earlier builds; migrated into `OutboxStore` and removed.
@@ -100,6 +101,13 @@ final class AppState: ObservableObject {
         didSet { outboxStore.save(outbox) }
     }
 
+    /// Set when Telegram gets connected while alerts are queued. Those alerts are held
+    /// until the user confirms the connected chat is theirs, so a link that someone
+    /// else opened never receives them.
+    @Published private(set) var outboxNeedsConfirmation: Bool {
+        didSet { defaults.set(outboxNeedsConfirmation, forKey: Keys.outboxNeedsConfirmation) }
+    }
+
     init() {
         isEnabled = defaults.bool(forKey: Keys.isEnabled)
         chatName = defaults.string(forKey: Keys.chatName)
@@ -118,6 +126,7 @@ final class AppState: ObservableObject {
         activeStart = defaults.object(forKey: Keys.activeStart) as? Int ?? 9 * 60
         activeEnd = defaults.object(forKey: Keys.activeEnd) as? Int ?? 18 * 60
         outbox = outboxStore.load()
+        outboxNeedsConfirmation = defaults.bool(forKey: Keys.outboxNeedsConfirmation)
         theme.apply()
         Self.removeLegacyBotToken()
         migrateLegacyOutbox()
@@ -243,7 +252,7 @@ final class AppState: ObservableObject {
             let wasPaired = isPaired
             isPaired = status.paired
             chatName = status.chatName
-            if isPaired && !wasPaired { await flushOutbox() }
+            if isPaired && !wasPaired && !outbox.isEmpty { outboxNeedsConfirmation = true }
             return isPaired
         } catch let error as RelayError where error.status == 401 {
             try? keychain.delete()
@@ -274,6 +283,7 @@ final class AppState: ObservableObject {
     /// Deletes every queued alert along with the key that encrypted them.
     func discardOutbox() {
         outbox = []
+        outboxNeedsConfirmation = false
         outboxStore.clear()
     }
 
@@ -318,9 +328,18 @@ final class AppState: ObservableObject {
         outbox = OutboxStore.pruned(outbox + [QueuedAlert(text: text, queuedAt: .now)])
     }
 
-    /// Sends queued alerts in order, stopping at the first failure.
+    /// The user checked the connected chat: send what was queued before connecting.
+    func confirmOutbox() async {
+        outboxNeedsConfirmation = false
+        await flushOutbox()
+    }
+
+    /// Sends queued alerts in order, stopping at the first failure. Does nothing while
+    /// queued alerts wait for the user to confirm a newly connected chat.
     func flushOutbox() async {
         outbox = OutboxStore.pruned(outbox)
+        if outbox.isEmpty { outboxNeedsConfirmation = false }
+        guard !outboxNeedsConfirmation else { return }
         while isConfigured, let next = outbox.first {
             do {
                 try await send(next.text)

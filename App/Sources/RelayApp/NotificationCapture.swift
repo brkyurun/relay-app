@@ -178,12 +178,24 @@ enum BannerParser {
     /// come back as new alerts ("New Microsoft Outlook message from …").
     static let ignoredAppNames = ["telegram"]
 
-    /// Wording Relay itself sends to Telegram. A banner containing it is Relay's own
-    /// message shown by some other app, never a real Outlook or Teams alert.
-    static let ownPhrases = ["new microsoft outlook message", "new microsoft teams message",
-                             "microsoft outlook ·", "microsoft teams ·",
-                             "test message from relay", "connected to relay", "relay on your mac",
-                             "relaymacbot", "relaybot"]
+    /// How Relay's own Telegram messages begin. A banner line that starts this way is
+    /// Relay's message shown by some other app, never a real Outlook or Teams alert.
+    /// Matching only line starts (not anywhere) means an email that merely mentions these
+    /// words can't silence its own alert.
+    static let ownPrefixes = ["new microsoft outlook message", "new microsoft teams message",
+                              "microsoft outlook · ", "microsoft teams · ",
+                              "👋 test message from relay", "✅ connected to relay", "👋 relay on your mac"]
+    /// The Relay bot's usernames, which only Relay's own messages name.
+    static let botNames = ["relaymacbot", "relaybot"]
+
+    /// Whether a banner shows one of Relay's own messages.
+    static func isOwnMessage(_ banner: Banner) -> Bool {
+        let lines = (banner.texts + banner.summary.components(separatedBy: ", "))
+            .map { $0.trimmingCharacters(in: .whitespaces).lowercased() }
+        return lines.contains { line in
+            ownPrefixes.contains { line.hasPrefix($0) } || botNames.contains { line.contains("@\($0)") || line == $0 }
+        }
+    }
 
     /// Whether queued text is an echo of Relay's own message (it names the Relay bot).
     static func isRelayEcho(_ text: String) -> Bool {
@@ -212,8 +224,7 @@ enum BannerParser {
         guard !banner.summary.trimmingCharacters(in: .whitespaces).isEmpty else { return nil }
         let label = appLabel(of: banner).lowercased()
         guard !label.isEmpty, !ignoredAppNames.contains(where: { label.contains($0) }) else { return nil }
-        let everything = ([banner.summary] + banner.texts).joined(separator: "\n").lowercased()
-        guard !ownPhrases.contains(where: { everything.contains($0) }) else { return nil }
+        guard !isOwnMessage(banner) else { return nil }
         return apps.first { names(for: $0).contains { $0.lowercased() == label } }
     }
 

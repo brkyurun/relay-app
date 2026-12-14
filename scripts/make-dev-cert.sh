@@ -43,8 +43,9 @@ P12_PASS="$("$OPENSSL" rand -hex 16)"
 "$OPENSSL" pkcs12 -export -name "$NAME" -inkey "$TMP/key.pem" -in "$TMP/cert.pem" \
   -out "$TMP/relay-dev.p12" -passout "pass:$P12_PASS"
 
-# -T lets codesign use the key without asking each time.
-security import "$TMP/relay-dev.p12" -k "$KEYCHAIN" -P "$P12_PASS" -T /usr/bin/codesign >/dev/null
+# -T lets codesign use the key without asking each time. -x makes the private key
+# non-exportable, so nothing can copy it out of the keychain to sign code elsewhere.
+security import "$TMP/relay-dev.p12" -k "$KEYCHAIN" -P "$P12_PASS" -T /usr/bin/codesign -x >/dev/null
 echo "Imported \"$NAME\" into $(basename "$KEYCHAIN")."
 
 echo "Now trusting it for code signing. macOS will ask for your password."
